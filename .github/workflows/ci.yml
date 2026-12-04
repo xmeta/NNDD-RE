@@ -24,6 +24,19 @@ jobs:
       - name: install
         run: npm ci
 
+      # 生成コードを再生成して差分が出ないことを確認する。
+      # 生成ツールのバージョンが上がると出力 (ヘッダのバージョン表記を含む) が変わるため、
+      # 固定を外したり生成し直しを忘れたりすると、ここで落ちる。
+      - name: generated code is up to date
+        run: |
+          npm run gen:proto
+          changed=$(git status --porcelain -- src/main/nicovideo/live/gen)
+          if [ -n "$changed" ]; then
+            echo "$changed"
+            echo "::error::src/main/nicovideo/live/gen が gen:proto の出力と一致しません。npm run gen:proto を実行し、生成コードの差分をコミットしてください。"
+            exit 1
+          fi
+
       - name: typecheck
         run: npm run tc:all
 
