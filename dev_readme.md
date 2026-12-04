@@ -13,7 +13,7 @@ npm run check:ipc   # IpcChannel と ipcMain.handle 登録の突き合わせ
 npm run gen:proto   # proto/nicolive から src/main/nicovideo/live/gen/ を生成
 ```
 
-詳細は CLAUDE.md を参照。
+詳細はこのガイドを参照 (`CLAUDE.md` はリポジトリに含まれないローカル専用ファイルで、手元に無ければこのガイドで代替する)。
 
 ---
 
@@ -235,7 +235,7 @@ live.nicovideo.jp/watch/lvXXX の #embedded-data (data-props)
 - **カテゴリ別**: `/front/api/pages/recent/v1/programs?tab=…&offset=…&sortOrder=…`。`offset` は件数ではなくページ番号 (1ページ70件)
 - **アニメ生放送** (`LiveAnimeClient.ts`、生放送タブの「アニメ」): 専用 API は無く、`anime.nicovideo.jp/live/` の HTML にある `<script id="tktk-module">` の `window.TKTK['live_reserved' | 'live_past' (+ `_regular` / `_ikkyo` / `_tokuban`)]` から読む。ページは放送予定 (`/live/`, `reserved-*.html`) と見逃し配信 (`past*.html`) に分かれる。項目は `s("…")` / `n('…')` / `b('…')` / `d_s('…')` (JST) の呼び出しの並びで、リモートの JS は実行せず正規表現で読む。見逃し配信の項目には開始時刻が無く、`timeshiftExpired` (視聴期限) と視聴数・コメント数だけ付く。未ログインでも全件読める。会員種別: 一覧データにプレミアムのフラグは無く、「【ニコニコプレミアム限定】」はタイトルの文字列で判断している。サイトの案内では、プレミアム会員は見逃し配信を事前予約なしで視聴でき、一般会員はタイムシフト予約が必要。プレミアム判定は nvapi `/v1/users/me` の `isPremium` を優先し、取れなければ `window.TKTK.user` を見る (ログイン中の `TKTK.user` の形式は未確認)
 - **コメント描画**: niconicomments の流れコメントは vpos の1秒前に右端から出現する。生放送コメントの vpos は投稿した瞬間なので、流れコメントは +1秒して渡す。遅れて届いたリアルタイムのコメントは出現位置を「今」に寄せる (接続直後にまとめて届く直前区間の分は寄せない)
-- **追っかけ再生はプレミアム会員限定**: watchページの `program.isChasePlayEnabled` は会員種別に関係なく `true` になる。一般会員・未ログインで `chasePlay: true` を送ると、公式番組は `NO_PERMISSION`、チャンネル・ユーザー番組は `NO_STREAM_AVAILABLE` で断られる (`chasePlay: false` なら視聴できる)。`LiveSession` は `user.accountType === 'premium'` のときだけ追っかけ再生で要求し、念のため上記エラー時は通常視聴でつなぎ直す。同種の「フラグは会員種別を反映しない」問題は他機能にも起こりうる → 実装前に `nico-account-diff` スキルを参照
+- **追っかけ再生はプレミアム会員限定**: watchページの `program.isChasePlayEnabled` は会員種別に関係なく `true` になる。一般会員・未ログインで `chasePlay: true` を送ると、公式番組は `NO_PERMISSION`、チャンネル・ユーザー番組は `NO_STREAM_AVAILABLE` で断られる (`chasePlay: false` なら視聴できる)。`LiveSession` は `user.accountType === 'premium'` のときだけ追っかけ再生で要求し、念のため上記エラー時は通常視聴でつなぎ直す。同種の「フラグは会員種別を反映しない」問題は他機能にも起こりうる → 実装前に `docs/live.md` (追っかけ再生・タイムシフトの視聴条件) を参照
 - **低遅延 (LL-HLS) と追っかけ再生の切り替え**: 公式プレイヤーは常に `chasePlay: false` で受信する。このとき HLS は LL-HLS (`TARGETDURATION` 3秒、`PART-TARGET` 0.5秒、`PART-HOLD-BACK` 1秒) で、遅延はライブ端から約1〜2秒になる。`chasePlay: true` だと part の無い6秒セグメントの通常 HLS になり、再生位置の工夫では遅延を詰められない (ブラウザより8秒以上遅れる原因だった)。NNDD-RE は放送中は `chasePlay: false` で始め、巻き戻したいときだけ `changeStream` で `chasePlay: true` に切り替え、「最新」で戻す。公式プレイヤーの「通信モード」(`latency: high | low`) は `chasePlay` に影響せず、どちらも LL-HLS のままだった
 - **低遅延の hls.js 設定**: `liveSyncDuration` を指定すると `PART-HOLD-BACK` より優先されて遅延が固定されるので、低遅延では指定しない (追っかけ再生の通常 HLS だけ `liveSyncDuration: 8` に詰める)
 - **巻き戻しの切り替え** (`LivePlayerApp.tsx` の `rewindToVpos`): 低遅延中のシークバーは、巻き戻せる範囲が無いので番組開始〜現在の仮のバー (`LiveRewindBar.tsx`) にし、5秒以上前へ操作すると追っかけ再生へ切り替える。切り替え直後の新しい Hls は、いったんライブ端付近から再生を始める。その前にシークすると上書きされてライブ端に戻るので、再生を止めたまま (`holdPlaybackRef`) 開始位置への移動が終わるのを待ってからシークし、再生を始める。待つ間は映像・コメントを隠し、つまみを巻き戻し先に留める
@@ -315,7 +315,7 @@ live.nicovideo.jp/watch/lvXXX の #embedded-data (data-props)
 
 - `schedule` の時刻の形式 (ISO 文字列 / 秒 / ミリ秒のどれでも読めるようにしてあるが、実データは未確認)
 - `move_order` と `ssng_updated` の中身 (生データをログに出している。SSNG の種別対応は USER → ユーザーID、COMMAND → コマンド、WORD → ワード)
-- タイムシフト予約の解除 API の応答形式、一般会員での予約件数制限などのエラーコード (`nico-account-diff` のとおり会員種別による差は未検証)
+- タイムシフト予約の解除 API の応答形式、一般会員での予約件数制限などのエラーコード (会員種別による差は未検証)
 - タイムシフト予約一覧の `timeshiftSetting` (`status` / `watchLimit` / `endTime`) と `timeshiftTicket.expireTimeMs` の読み方は、プレミアム会員の実通信 (HAR) で確認済み。一般会員での値は未検証 (カードの視聴可否・期限表示は `LiveView.tsx` の `timeshiftStatusOf`。公式の一覧ページの判定を移植したもの)
 
 ### 会員種別による機能差
