@@ -42,16 +42,6 @@ import { useCommentWindow } from './hooks/player/useCommentWindow';
 import { useFullscreenControls } from './hooks/player/useFullscreenControls';
 import { trackRenderer } from './util/telemetry';
 
-interface StreamProgress {
-  videoId: string;
-  progress: number;
-  phase: 'preparing' | 'downloading' | 'ready' | 'failed';
-  localPath?: string;
-  speed?: string;
-  eta?: string;
-  message?: string;
-}
-
 /** 連続再生中に再生できない動画を自動スキップする上限 */
 const MAX_CONSECUTIVE_SKIPS = 10;
 
@@ -95,8 +85,6 @@ export default function PlayerApp(): JSX.Element {
   const isLocalRef = useRef(false);
   const [localCommentXmlPath, setLocalCommentXmlPath] = useState<string | undefined>(undefined);
   const [localIchibaHtmlPath, setLocalIchibaHtmlPath] = useState<string | undefined>(undefined);
-  // 進捗イベントの受信は未接続 (現状は常に null)
-  const [streamProgress] = useState<StreamProgress | null>(null);
   const [audioOnly, setAudioOnly] = useState(false);
   const audioOnlyRef = useRef(false);
   // スキップ・連続再生で次の動画に引き継ぐ音声のみ指定。.m4a の自動判定分は含めない
@@ -790,19 +778,7 @@ export default function PlayerApp(): JSX.Element {
     skipPrev: skipToPrev,
   });
 
-  const progressPct = streamProgress
-    ? Math.floor(streamProgress.progress * 100)
-    : null;
-  const loadingLabel = (() => {
-    if (!loading && !streamProgress) return error;
-    if (streamProgress?.phase === 'downloading') {
-      return `ダウンロード中 ${progressPct}% ${streamProgress.speed ?? ''} ${streamProgress.eta ? `ETA ${streamProgress.eta}` : ''}`;
-    }
-    if (streamProgress?.phase === 'preparing') return '準備中…';
-    if (streamProgress?.phase === 'failed')
-      return `失敗: ${streamProgress.message ?? ''}`;
-    return loading ? '読み込み中…' : null;
-  })();
+  const loadingLabel = loading ? '読み込み中…' : error;
 
   if (audioOnly) {
     // 全画面のまま通常→音声のみに切り替わったとき全画面を保つため、
