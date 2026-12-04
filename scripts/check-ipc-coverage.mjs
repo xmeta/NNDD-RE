@@ -10,6 +10,7 @@
  *   - IpcChannel に無いキーの登録                  → エラー (終了コード 1)
  *   - チャンネル名を静的に読めない登録             → 警告
  *   - 未登録キー (main → renderer の送信専用 / 用途不明) → 情報
+ *      送信は `.send(IpcChannel.X, …)` と `broadcast(IpcChannel.X, …)` (全ウィンドウ配信) の両方を数える。
  *
  * テストが無いため、registerIpc の分割など構造変更の前後でこの出力が一致することを確認する用途。
  * 正規表現による静的解析なので、`ipcMain.handle(IpcChannel.XXX, ...)` の形で書かれている前提。
@@ -96,6 +97,9 @@ function scanMain() {
 
     const sendRe = /\.send\s*\(\s*IpcChannel\s*\.\s*([A-Z][A-Z0-9_]*)/g;
     while ((m = sendRe.exec(src))) sent.add(m[1]);
+    // 全ウィンドウへの配信は各ハンドラの broadcast(IpcChannel.X, …) ヘルパーで書かれる
+    const broadcastRe = /\bbroadcast\s*\(\s*IpcChannel\s*\.\s*([A-Z][A-Z0-9_]*)/g;
+    while ((m = broadcastRe.exec(src))) sent.add(m[1]);
   }
   return { registrations, unresolved, sent };
 }
