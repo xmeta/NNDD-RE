@@ -6,7 +6,7 @@ import { CommentWindowManager } from './CommentWindowManager';
 import { is } from '@electron-toolkit/utils';
 import { getConfigStore } from '../config/ConfigStore';
 import { VideoFileSuffix } from '@shared/constants';
-import type { OpenPlayerParams, PlayerLocalFiles } from '@shared/types';
+import { IpcChannel, type OpenPlayerParams, type PlayerLocalFiles } from '@shared/types';
 import { createLogger } from '../util/Logger';
 import { forwardRendererConsole } from '../util/RendererConsole';
 import { setupHlsSessionInterceptor } from './HlsSessionInterceptor';
@@ -136,10 +136,10 @@ export class PlayerManager {
     });
     // BrowserWindow レベルのフルスクリーン（OSボタン）を renderer に通知
     win.on('enter-full-screen', () => {
-      win.webContents.send('nndd:player:window:fullscreen', true);
+      win.webContents.send(IpcChannel.PLAYER_WINDOW_FULLSCREEN, true);
     });
     win.on('leave-full-screen', () => {
-      win.webContents.send('nndd:player:window:fullscreen', false);
+      win.webContents.send(IpcChannel.PLAYER_WINDOW_FULLSCREEN, false);
     });
     // closed 後は webContents に触れないので、ID は先に控えておく
     const webContentsId = win.webContents.id;

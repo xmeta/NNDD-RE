@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { IpcChannel } from '@shared/types';
 
 /**
  * フルスクリーン状態の追跡と、操作バーの自動表示/非表示。
@@ -48,12 +49,12 @@ export function useFullscreenControls({
     document.addEventListener('fullscreenchange', onFsChange);
     // BrowserWindow レベルのフルスクリーン (OS ボタン)
     const offWin = window.electron.ipcRenderer.on(
-      'nndd:player:window:fullscreen',
+      IpcChannel.PLAYER_WINDOW_FULLSCREEN,
       (_e, full: boolean) => setIsFullscreen(full)
     );
     // niconicoプレイヤー内フルスクリーン
     const offNico = window.electron.ipcRenderer.on(
-      'nndd:player:niconico:fullscreen',
+      IpcChannel.PLAYER_NICONICO_FULLSCREEN,
       (_e, full: boolean) => setIsFullscreen(full)
     );
     return () => {
