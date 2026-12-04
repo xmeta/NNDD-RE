@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { ipcMain, BrowserWindow, nativeTheme } from 'electron';
 import { IpcChannel } from '@shared/types';
@@ -11,6 +10,7 @@ import {
 import { autoConfigureAllowedRoots } from '../../player/LocalVideoProtocol';
 import { getDiscordRpcManager } from '../../discord/DiscordRpcManager';
 import { createLogger, setLogLevel } from '../../util/Logger';
+import { ensureDirSync } from '../../util/ensureDir';
 import type { IpcHandlerContext } from './context';
 
 const log = createLogger('IPC');
@@ -63,6 +63,16 @@ export function registerConfigHandlers(ctx: IpcHandlerContext): void {
       log.warn('CONFIG_SET: telemetry.* は TELEMETRY_SET_CONSENT で変更してください:', key);
       return false;
     }
+    // 動画の保存先は、実際に作れるかを確かめてから保存する。
+    // 作れないパスを保存すると、次回起動時のディレクトリ作成で失敗して起動できなくなる
+    const libraryRootDir =
+      key === 'libraryRoot'
+        ? typeof value === 'string' && value
+          ? value
+          : library.defaultVideoDir
+        : null;
+    if (libraryRootDir) ensureDirSync(libraryRootDir);
+
     getConfigStore().set(key, value);
     if (key === 'ui.theme') {
       const bgColor = value === 'light' ? '#f0f0f0' : '#1e1e1e';
@@ -84,10 +94,9 @@ export function registerConfigHandlers(ctx: IpcHandlerContext): void {
     if (key.startsWith('discordRpc.')) {
       void getDiscordRpcManager().onConfigChanged();
     }
-    if (key === 'libraryRoot') {
-      const dir = typeof value === 'string' && value ? value : library.defaultVideoDir;
+    if (libraryRootDir) {
+      const dir = libraryRootDir;
       library.videoDir = dir;
-      fs.mkdirSync(dir, { recursive: true });
       const cacheRoot = getConfigStore().get('cacheRoot');
       const extraPaths = [library.libraryDir, library.rootDir, dir];
       if (cacheRoot) extraPaths.push(path.join(String(cacheRoot), 'cache', 'movie'));

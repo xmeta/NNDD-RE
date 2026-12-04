@@ -13,6 +13,7 @@ import { StreamJsonWriter } from './StreamJsonWriter';
 import { concatBinary } from './SegmentConcat';
 import { createLogger } from '../../util/Logger';
 import { getConfigStore } from '../../config/ConfigStore';
+import { ensureDirSync } from '../../util/ensureDir';
 
 const log = createLogger('VideoDownloader');
 
@@ -162,7 +163,7 @@ export class VideoDownloader {
     });
 
     opts.onPhaseChange?.('merge');
-    fs.mkdirSync(path.dirname(opts.outputPath), { recursive: true });
+    ensureDirSync(path.dirname(opts.outputPath));
     await concatBinary(
       [
         audioInitPath,
@@ -310,7 +311,7 @@ export class VideoDownloader {
 
       // 結合 (ffmpeg or mediabunny)
       opts.onPhaseChange?.('merge');
-      fs.mkdirSync(path.dirname(opts.outputPath), { recursive: true });
+      ensureDirSync(path.dirname(opts.outputPath));
       const muxImpl = getConfigStore().get('downloadMuxImplementation') ?? 'mediabunny';
       const mergeOpts = {
         videoInitPath,

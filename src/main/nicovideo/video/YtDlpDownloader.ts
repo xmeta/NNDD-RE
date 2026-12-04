@@ -7,6 +7,7 @@ import { NicoContext } from '../NicoContext';
 import { getConfigStore } from '../../config/ConfigStore';
 import { BinaryInstaller } from '../../util/BinaryInstaller';
 import { createLogger } from '../../util/Logger';
+import { ensureDirSync } from '../../util/ensureDir';
 
 const log = createLogger('YtDlpDownloader');
 
@@ -34,7 +35,7 @@ export class YtDlpDownloader {
     fs.writeFileSync(cookiesPath, Buffer.from(netscape, 'utf8'));
 
     try {
-      fs.mkdirSync(path.dirname(opts.outputPath), { recursive: true });
+      ensureDirSync(path.dirname(opts.outputPath));
 
       const url = watchUrl(videoId);
       const args = [

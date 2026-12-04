@@ -28,6 +28,7 @@ import {
 import { LibraryManager } from '../db/LibraryManager';
 import { getConfigStore } from '../config/ConfigStore';
 import { createLogger } from '../util/Logger';
+import { ensureDirSync } from '../util/ensureDir';
 import { track } from '../telemetry/Telemetry';
 
 const log = createLogger('DownloadManager');
@@ -167,19 +168,22 @@ export class DownloadManager extends EventEmitter {
   }
 
   enqueue(opts: EnqueueOptions): DownloadQueueItem {
+    // 保存先の指定が空文字なら未指定として扱い、既定の保存先に落とす
+    const requestedDir = opts.saveDir?.trim();
+    const requestedSubDir = opts.subDir?.trim();
     // コメントのみ・差分取得、および「コメントのみ」登録済みの動画の動画DLは、既存のコメントXMLの隣に
     // 書くため、保存先未指定ならライブラリ上の記録と同じフォルダにする
     let existingVideoPath: string | undefined;
-    if (!opts.saveDir && !opts.subDir) {
+    if (!requestedDir && !requestedSubDir) {
       const existing = this.library.videoDao.getByKey(opts.videoId, true);
       if (existing && (opts.commentOnly || opts.commentDiff || isCommentOnlyUri(existing.uri))) {
         existingVideoPath = existing.uri;
       }
     }
-    const baseDir = opts.saveDir ?? (existingVideoPath ? path.dirname(existingVideoPath) : this.library.videoDir);
+    const baseDir = requestedDir || (existingVideoPath ? path.dirname(existingVideoPath) : this.library.videoDir);
     const isLive = isLiveProgramId(opts.videoId);
-    let saveDir = opts.subDir
-      ? path.join(baseDir, LocalFileNaming.sanitize(opts.subDir) || opts.subDir)
+    let saveDir = requestedSubDir
+      ? path.join(baseDir, LocalFileNaming.sanitize(requestedSubDir) || requestedSubDir)
       : baseDir;
     if (isLive && (getConfigStore().get('downloadLiveToSubfolder') ?? false)) {
       saveDir = path.join(saveDir, LIVE_SUBDIR);
@@ -463,7 +467,8 @@ export class DownloadManager extends EventEmitter {
       this.emit('change', item);
 
       const baseDir = item.saveDir;
-      fs.mkdirSync(baseDir, { recursive: true });
+      // ドライブのルート (例: O:\) は既に存在し、mkdir すると EPERM になる
+      ensureDirSync(baseDir);
       // 動画のみ指定 (「コメントのみ」取得済みへの動画追加) は、動画の改題でファイル名がずれていても
       // 既存のコメントXML等と同じベース名で保存し、再生時に付帯ファイルが見つかるようにする
       const baseName = (item.isVideoOnly ? this.existingBaseName(watch.videoId, baseDir) : null)

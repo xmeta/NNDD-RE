@@ -1,10 +1,10 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import type { LiveEvent, LiveProgramInfo, NNDDREComment } from '@shared/types';
 import { VideoFileSuffix } from '@shared/constants/paths';
 import { NicoContext } from '../NicoContext';
 import { NicoHeaders } from '@shared/constants';
 import { createLogger } from '../../util/Logger';
+import { ensureDirSync } from '../../util/ensureDir';
 import { M3U8Parser } from '../video/M3U8Parser';
 import { VideoDownloader, type VideoDownloadPhase } from '../video/VideoDownloader';
 import { MediabunnyMuxer } from '../video/MediabunnyMuxer';
@@ -230,7 +230,8 @@ export class LiveDownloader {
       const fetcher = this.createFetcher(() => cookies);
       const baseName = LocalFileNaming.baseName(program.title, programId);
       const videoPath = path.join(opts.saveDir, `${baseName}.mp4`);
-      fs.mkdirSync(opts.saveDir, { recursive: true });
+      // ドライブのルート (例: O:\) は既に存在し、mkdir すると EPERM になる
+      ensureDirSync(opts.saveDir);
 
       let durationSec: number;
       let commentList: NNDDREComment[];

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { ensureDirSync } from '../../util/ensureDir';
 
 /**
  * 複数バイナリファイルを単純連結。fMP4 セグメントの結合に使う
@@ -9,7 +10,7 @@ import { pipeline } from 'node:stream/promises';
  * 長時間の生放送録画では数GBになるので、同期読み書きで main プロセスを止めないよう、ストリームで非同期に連結する。
  */
 export async function concatBinary(files: string[], output: string): Promise<void> {
-  await fs.promises.mkdir(path.dirname(output), { recursive: true });
+  ensureDirSync(path.dirname(output));
   const out = fs.createWriteStream(output);
   try {
     for (const f of files) {

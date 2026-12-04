@@ -31,6 +31,7 @@ import { NICOWARI_MARK, readNicowariSwf } from '../../library/NicowariSwf';
 import { repairLibraryMp4 } from '../../library/Mp4Repair';
 import { createLogger } from '../../util/Logger';
 import { runExclusive } from '../../util/KeyedMutex';
+import { ensureDirSync } from '../../util/ensureDir';
 import type { IpcHandlerContext } from './context';
 
 const log = createLogger('IPC');
@@ -516,10 +517,9 @@ export function registerLibraryHandlers(ctx: IpcHandlerContext): void {
   });
 
   ipcMain.handle(IpcChannel.LIBRARY_FOLDER_CREATE, async (_e, folderName: string) => {
-    const fsmod = await import('node:fs');
-    const pmod = await import('node:path');
-    const dir = pmod.join(library.videoDir, folderName);
-    fsmod.mkdirSync(dir, { recursive: true });
+    // 保存先がドライブ直下のときは、フォルダ名が空だと dir がルート自身になる
+    const dir = path.join(library.videoDir, folderName);
+    ensureDirSync(dir);
     return dir;
   });
 

@@ -8,6 +8,7 @@ import { getConfigStore } from './config/ConfigStore';
 import { registerIpcHandlers } from './ipc/registerIpc';
 import { shutdownHttpServer } from './ipc/handlers/http';
 import { createLogger, markSessionStart, setLogLevel } from './util/Logger';
+import { ensureDirSync } from './util/ensureDir';
 import { forwardRendererConsole } from './util/RendererConsole';
 import { openLink } from './util/ExternalLinkOpener';
 import { isHeadless } from './util/headless';
@@ -230,7 +231,7 @@ app.whenReady().then(async () => {
     library.playlistDir,
     library.videoDir
   ]) {
-    if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true });
+    ensureDirSync(d);
   }
   log.info('Library root:', library.rootDir, '/ videoDir:', library.videoDir);
 

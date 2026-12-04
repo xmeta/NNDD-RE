@@ -4,6 +4,7 @@ import type { LiveProgramInfo, NNDDREComment, WatchPageInfo } from '@shared/type
 import { VideoFileSuffix } from '@shared/constants';
 import { NicoContext } from '../NicoContext';
 import { createLogger } from '../../util/Logger';
+import { ensureDirSync } from '../../util/ensureDir';
 
 const log = createLogger('LocalFile');
 
@@ -96,7 +97,7 @@ export class LocalFileHandler {
     videoId?: string,
     fork?: string
   ): void {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    ensureDirSync(path.dirname(filePath));
     const lines: string[] = [];
     lines.push('<?xml version="1.0" encoding="utf-8"?>');
     if (videoId) {
@@ -152,7 +153,7 @@ export class LocalFileHandler {
    * サムネ情報XMLを書く (旧 getthumbinfo 互換)。
    */
   static writeThumbInfoXml(filePath: string, watch: WatchPageInfo): void {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    ensureDirSync(path.dirname(filePath));
     const e = (s: string): string => this.xmlBody(s);
     const lines: string[] = [];
     lines.push('<?xml version="1.0" encoding="UTF-8"?>');
@@ -197,7 +198,7 @@ export class LocalFileHandler {
     /** 動画の長さ (秒)。省略時は番組の放送時間 */
     durationSec?: number
   ): void {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    ensureDirSync(path.dirname(filePath));
     const e = (s: string): string => this.xmlBody(s);
     const lengthSec =
       durationSec ?? (program.endTimeMs > program.beginTimeMs ? (program.endTimeMs - program.beginTimeMs) / 1000 : 0);
@@ -239,7 +240,7 @@ export class LocalFileHandler {
    * 今コメント no 配列を JSON で保存 (再生時に今コメ/過去コメを切り分けるため)。
    */
   static writeNowCommentJson(filePath: string, nos: number[]): void {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    ensureDirSync(path.dirname(filePath));
     fs.writeFileSync(filePath, JSON.stringify(nos), 'utf-8');
   }
 
@@ -251,7 +252,7 @@ export class LocalFileHandler {
     filePath: string
   ): Promise<void> {
     if (!url) return;
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    ensureDirSync(path.dirname(filePath));
     try {
       const buf = await NicoContext.get().http.getBinary(url, {
         noCookieReceive: true
