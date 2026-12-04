@@ -706,11 +706,46 @@ npm run dev
 
 Electron DevTools: `Ctrl+Shift+I`（メインウィンドウ）
 
-### better-sqlite3 ビルドエラー
+### better-sqlite3 のネイティブビルドエラー
+
+`npm run dev` の起動時に次のようなエラーが出る場合、`better-sqlite3` が Node の ABI 向けにビルドされていて Electron の ABI と一致していない。
+
+```
+Error: The module '...\node_modules\better-sqlite3\build\Release\better_sqlite3.node'
+was compiled against a different Node.js version using
+NODE_MODULE_VERSION 137. This version of Node.js requires
+NODE_MODULE_VERSION 148.
+```
+
+`npm ci` では直らない。インストール時のビルドは Node 向けで、Electron は別の ABI を使うため。次のコマンドで Electron のバージョン・アーキテクチャに合わせて再ビルドする。
 
 ```bash
-npm ci  # 依存を入れ直す (package.json に rebuild スクリプトは無い)
+npm run rebuild:native
 ```
+
+- `node_modules/electron` のバージョンと `process.arch` を自動で使い、`--runtime=electron --dist-url=https://electronjs.org/headers` でビルドする
+- ビルド中だけ `CL` / `_CL_` 環境変数を外す。`CL` は MSVC の環境変数で、設定されたままだと node-gyp が値 (ディレクトリ) をコンパイラとして扱ってしまい、ビルドが失敗するため
+- アプリ (`npm run dev`) を起動したままだと、読み込み済みの `better_sqlite3.node` が Windows でロックされて `EPERM` で失敗する。アプリを終了してから実行する
+- Electron をアップグレードした後も同じコマンドを実行する
+
+手動で同じことをする場合 (Git Bash):
+
+```bash
+cd node_modules/better-sqlite3
+env -u CL -u _CL_ npx node-gyp rebuild --release \
+  --runtime=electron --target=43.7.7 \
+  --dist-url=https://electronjs.org/headers --arch=x64
+```
+
+`--target` は `package.json` の `electron` のバージョン、`--arch` は実行環境に合わせる。PowerShell では環境変数を次のように外す。
+
+```powershell
+cd node_modules/better-sqlite3
+Remove-Item Env:CL, Env:_CL_ -ErrorAction SilentlyContinue
+npx node-gyp rebuild --release --runtime=electron --target=43.7.7 --dist-url=https://electronjs.org/headers --arch=x64
+```
+
+Windows でビルドするには Visual Studio Build Tools の C++ ワークロードと Python が必要 (`README.md` の必要環境を参照)。
 
 ### IPC 呼び出しがタイムアウト
 

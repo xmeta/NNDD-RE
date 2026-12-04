@@ -23,6 +23,7 @@
     "tc:all": "npm run tc && npm run tc:web",
     "check:ipc": "node scripts/check-ipc-coverage.mjs",
     "gen:proto": "buf generate",
+    "rebuild:native": "node scripts/rebuild-native.js",
     "postinstall": "node node_modules/electron/install.js"
   },
   "dependencies": {
