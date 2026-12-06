@@ -37,6 +37,34 @@ import type { IpcHandlerContext } from './context';
 const log = createLogger('IPC');
 
 /**
+ * ライブラリ内のフォルダ名 (1 階層分) として使える名前を返す。作成・名前変更で共通。
+ * 区切り文字や . / .. が入ると保存先の外にフォルダを作れてしまうため、ここで弾く。
+ */
+function requireFolderName(input: unknown): string {
+  const name = typeof input === 'string' ? input.trim() : '';
+  if (!name || name === '.' || name === '..' || /[\\/:*?"<>|]/.test(name)) {
+    throw new Error('フォルダ名に使えない文字が含まれています');
+  }
+  return name;
+}
+
+/** p が base 自身でも外でもなく、base の中にあるか。 */
+function isInside(base: string, p: string): boolean {
+  const rel = path.relative(path.resolve(base), path.resolve(p));
+  // '..name' は base 内の正当な名前なので、'..' 単体と '..\\' 始まりだけを外とみなす
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+/** シンボリックリンク・ジャンクションを解決した実体パス。存在しなければ null。 */
+function realpathOrNull(fsmod: typeof import('node:fs'), p: string): string | null {
+  try {
+    return fsmod.realpathSync(p);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * ライブラリ (LIBRARY_*)・視聴履歴 (HISTORY_* / NICO_HISTORY_* / WATCHED_*)・
  * プレイリスト (PLAYLIST_*)・再生位置レジューム (RESUME_*)。
  */
@@ -47,10 +75,7 @@ export function registerLibraryHandlers(ctx: IpcHandlerContext): void {
   ipcMain.handle(IpcChannel.LIBRARY_LIST, () => {
     const all = library.videoDao.listWithTags();
     const root = path.resolve(library.videoDir);
-    return all.filter((v) => {
-      const rel = path.relative(root, path.resolve(v.uri));
-      return !rel.startsWith('..') && !path.isAbsolute(rel);
-    });
+    return all.filter((v) => isInside(root, v.uri));
   });
 
   // 「コメントのみ」で取得した動画 (コメントXMLが残っているものだけ)
@@ -506,8 +531,7 @@ export function registerLibraryHandlers(ctx: IpcHandlerContext): void {
       for (const id of chunk) {
         const v = library.videoDao.getByKey(id);
         if (!v) continue;
-        const rel = path.relative(root, path.resolve(v.uri));
-        if (!rel.startsWith('..') && !path.isAbsolute(rel)) result.push(id);
+        if (isInside(root, v.uri)) result.push(id);
       }
       if (i + CHUNK_SIZE < videoIds.length) {
         await new Promise<void>((resolve) => setImmediate(resolve));
@@ -517,8 +541,11 @@ export function registerLibraryHandlers(ctx: IpcHandlerContext): void {
   });
 
   ipcMain.handle(IpcChannel.LIBRARY_FOLDER_CREATE, async (_e, folderName: string) => {
-    // 保存先がドライブ直下のときは、フォルダ名が空だと dir がルート自身になる
-    const dir = path.join(library.videoDir, folderName);
+    const root = path.resolve(library.videoDir);
+    const dir = path.join(root, requireFolderName(folderName));
+    // 名前の規則で 1 階層分に限っているが、保存先の中に収まることはここでも確認する
+    // (保存先がドライブ直下のとき、ルート自身を作らないため rel === '' も外扱い)
+    if (!isInside(root, dir)) throw new Error('ライブラリの保存先の中にフォルダを作成してください');
     ensureDirSync(dir);
     return dir;
   });
@@ -528,9 +555,17 @@ export function registerLibraryHandlers(ctx: IpcHandlerContext): void {
     async (_e, { videoIds, targetFolder }: { videoIds: number[]; targetFolder: string }) => {
       const fsmod = await import('node:fs');
       const pmod = await import('node:path');
-      for (const id of videoIds) {
-        const video = library.videoDao.getById(id);
-        if (!video) continue;
+      // 保存先の外を指すフォルダへ動画を移せてしまうため、フォルダ削除と同じ判定で弾く
+      if (!isInside(library.videoDir, targetFolder))
+        throw new Error('ライブラリの外のフォルダは移動できません');
+      // 移動元が保存先の外を指す DB 行は、ライブラリの管理下にないので動かさない
+      // (存在しない ID は従来どおり読み飛ばす)
+      const videos = videoIds
+        .map((id) => library.videoDao.getById(id))
+        .filter((v): v is NonNullable<typeof v> => v !== null);
+      if (videos.some((v) => !isInside(library.videoDir, v.uri)))
+        throw new Error('ライブラリの外の動画は移動できません');
+      for (const video of videos) {
         const dir = pmod.dirname(video.uri);
         const base = pmod.basename(video.uri).replace(/\.[^.]+$/, '');
         const videoId = LibraryScanner.extractVideoId(base);
@@ -544,7 +579,7 @@ export function registerLibraryHandlers(ctx: IpcHandlerContext): void {
         }
         // DBのuriを更新
         const newUri = pmod.join(targetFolder, pmod.basename(video.uri));
-        library.videoDao.updateUri(id, newUri);
+        library.videoDao.updateUri(video.id, newUri);
       }
       return true;
     }
@@ -554,15 +589,12 @@ export function registerLibraryHandlers(ctx: IpcHandlerContext): void {
   const relocateFolder = async (src: string, dest: string): Promise<string> => {
     const fsmod = await import('node:fs');
     const root = path.resolve(library.videoDir);
-    const inside = (p: string): boolean => {
-      const rel = path.relative(root, path.resolve(p));
-      return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
-    };
-    if (!inside(src) || !inside(dest)) throw new Error('ライブラリの外のフォルダは移動できません');
+    if (!isInside(root, src) || !isInside(root, dest))
+      throw new Error('ライブラリの外のフォルダは移動できません');
     if (!fsmod.existsSync(src)) throw new Error('フォルダが見つかりません');
     const rel = path.relative(path.resolve(src), path.resolve(dest));
     if (rel === '' ) return dest;
-    if (!rel.startsWith('..') && !path.isAbsolute(rel)) throw new Error('フォルダを自分の中には移動できません');
+    if (isInside(src, dest)) throw new Error('フォルダを自分の中には移動できません');
     // 大文字小文字だけの変更は、大文字小文字を区別しない FS では dest が src 自身を指す。実体が同じかで見分ける
     // (区別する FS で別の同名フォルダがあるときは衝突として弾く)
     if (fsmod.existsSync(dest)) {
@@ -593,11 +625,7 @@ export function registerLibraryHandlers(ctx: IpcHandlerContext): void {
   ipcMain.handle(
     IpcChannel.LIBRARY_FOLDER_RENAME,
     async (_e, args: { path: string; newName: string }): Promise<string> => {
-      const name = (args.newName ?? '').trim();
-      if (!name || name === '.' || name === '..' || /[\\/:*?"<>|]/.test(name)) {
-        throw new Error('フォルダ名に使えない文字が含まれています');
-      }
-      const dest = path.join(path.dirname(args.path), name);
+      const dest = path.join(path.dirname(args.path), requireFolderName(args.newName));
       return relocateFolder(args.path, dest);
     }
   );
@@ -640,8 +668,19 @@ export function registerLibraryHandlers(ctx: IpcHandlerContext): void {
 
   ipcMain.handle(IpcChannel.LIBRARY_FOLDER_DELETE, async (_e, folderPath: string) => {
     const fsmod = await import('node:fs');
+    const root = path.resolve(library.videoDir);
+    // 保存先の外を指すパスで中身ごと消せてしまうため、作成・改名・移動と同じ判定で弾く
+    if (!isInside(root, folderPath))
+      throw new Error('ライブラリの外のフォルダは削除できません');
+    // ライブラリ内のジャンクション・シンボリックリンクは実体が外を指しうるので、実体パスでも確認する
+    // (存在しないパスはリンクをたどる先がないため、上の文字列判定だけで通す)
+    const realRoot = realpathOrNull(fsmod, root) ?? root;
+    const realFolder = realpathOrNull(fsmod, folderPath);
+    if (realFolder !== null && !isInside(realRoot, realFolder))
+      throw new Error('リンク先がライブラリの外を指すため削除できません');
     // DB から該当フォルダ配下 (サブフォルダ含む) の動画を削除
-    const normFolder = folderPath.replace(/[/\\]+$/, '');
+    // (区切り文字の表記や末尾の区切りで取りこぼさないよう、他のハンドラと同じく解決してから比べる)
+    const normFolder = path.resolve(folderPath);
     const videos = library.videoDao.listWithTags().filter((v) => {
       const d = v.uri.replace(/[/\\][^/\\]+$/, '');
       return d === normFolder || d.startsWith(normFolder + '/') || d.startsWith(normFolder + '\\');
