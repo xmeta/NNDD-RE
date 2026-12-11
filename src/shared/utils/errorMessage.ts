@@ -9,19 +9,24 @@ function extractHttpStatus(message: string): number | null {
  * 画面に出すのは中身の文言だけにする。
  */
 function unwrapIpcMessage(message: string): string {
-  let m = message.replace(/^Error invoking remote method '[^']*':\s*/, '');
-  while (m.startsWith('Error: ')) m = m.slice('Error: '.length);
-  return m;
+  let m = message.trim();
+  for (let next = m; ; ) {
+    m = next
+      .replace(/^Error invoking remote method '[^']*':\s*/, '')
+      .replace(/^Error:\s*/, '');
+    if (m === next) return m;
+    next = m;
+  }
 }
 
 /** 応答待ちの打ち切り (NicoHttp のタイマー、undici のタイムアウト、本文の受信停止) */
 function isTimeoutMessage(message: string): boolean {
-  return /abort|timeout|timed out|途切れた|応答がありません/i.test(message);
+  return /abort|timeout|timed out|ETIMEDOUT|途切れた|応答がありません/i.test(message);
 }
 
-/** 接続そのものの失敗 (名前解決・接続拒否・切断) */
+/** 接続そのものの失敗 (名前解決・接続拒否・切断・証明書) */
 function isNetworkMessage(message: string): boolean {
-  return /fetch failed|socket hang up|network error|getaddrinfo|ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|EPIPE|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH/i.test(message);
+  return /fetch failed|socket hang up|other side closed|network ?error|NetworkError|getaddrinfo|ECONNRESET|ECONNREFUSED|ECONNABORTED|EPIPE|ENOTFOUND|EAI_AGAIN|ENETUNREACH|ENETDOWN|EHOSTUNREACH|EHOSTDOWN|CERT_|certificate|terminated/i.test(message);
 }
 
 const TIMEOUT_MESSAGE =
@@ -57,8 +62,11 @@ export function toUserFriendlyErrorMessage(error: unknown): string {
     return 'ログインしていません。ログインしてから再度お試しください。';
   }
   if (status === 429) return BUSY_MESSAGE;
+  // 408/504 はサーバー側の応答待ち切れなので、5xx より先にタイムアウトとして案内する
+  if (status === 408 || status === 504) return TIMEOUT_MESSAGE;
   if (status !== null && status >= 500) return SERVER_ERROR_MESSAGE;
-  if (isTimeoutMessage(message)) return TIMEOUT_MESSAGE;
+  // 接続の失敗を先に見る (ECONNABORTED を /abort/ でタイムアウトと誤判定しないため)
   if (isNetworkMessage(message)) return NETWORK_MESSAGE;
+  if (isTimeoutMessage(message)) return TIMEOUT_MESSAGE;
   return message;
 }
