@@ -69,6 +69,10 @@ export interface DownloadQueueItem {
   isCommentDiff: boolean;
   /** 音声のみダウンロードか */
   isAudioOnly: boolean;
+  /** 重複スキップを無視して強制的に再ダウンロードするか */
+  force?: boolean;
+  /** 前回中断からの再開か */
+  resumed?: boolean;
   /** 生放送 (タイムシフト) のダウンロードか。videoId が lv12345 のとき true */
   isLive: boolean;
   /** 生放送で、未予約・未視聴のタイムシフトの予約と視聴開始を自動で行ってよいか */

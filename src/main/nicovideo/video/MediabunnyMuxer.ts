@@ -14,6 +14,8 @@ import {
 import { concatBinary } from './SegmentConcat';
 import { normalizeMp4EditLists } from './Mp4EditListFix';
 import { createLogger } from '../../util/Logger';
+import { ensureFreeSpace } from '../../util/diskSpace';
+import { verifyMp4 } from './verifyMp4';
 import type { MergeSegmentsOptions } from './FFmpegManager';
 
 const log = createLogger('MediabunnyMuxer');
@@ -82,6 +84,8 @@ export class MediabunnyMuxer {
     fs.mkdirSync(opts.tempDir, { recursive: true });
     const videoCombined = path.join(opts.tempDir, '_video.mp4');
     const audioCombined = path.join(opts.tempDir, '_audio.mp4');
+    // 原子的に書き込む: 一時ファイルに書いてから本番のパスへ名前変更する
+    const tempOutputPath = opts.outputPath + '.part';
 
     // 準備 (連結) の進捗。数GBだと数分かかるので、例外停止の監視もここで動かす
     const videoFiles = [opts.videoInitPath, ...opts.videoSegmentPaths];
@@ -163,12 +167,14 @@ export class MediabunnyMuxer {
       // 大きいと V8 のバッファ上限で "Array buffer allocation failed" になる。
       // 閾値超えは false (逐次書き出し、moov は末尾) にする。PC のメモリ量ではなく V8 上限が理由なので固定値。
       const inputBytes = fs.statSync(videoCombined).size + fs.statSync(audioCombined).size;
+      // ディスク容量が足りなければ早く失敗させる
+      ensureFreeSpace(path.dirname(opts.outputPath), inputBytes * 1.2 + 256 * 1024 * 1024, 'mediabunny結合');
       const fastStart = inputBytes < IN_MEMORY_FAST_START_MAX_BYTES ? 'in-memory' : false;
       log.debug('fastStart:', { fastStart, inputBytes });
 
       output = new Output({
         format: new Mp4OutputFormat({ fastStart }),
-        target: new FilePathTarget(opts.outputPath)
+        target: new FilePathTarget(tempOutputPath)
       });
 
       const videoSource = new EncodedVideoPacketSource(videoCodec);
@@ -177,7 +183,7 @@ export class MediabunnyMuxer {
       output.addAudioTrack(audioSource);
 
       await output.start();
-      log.debug('output started:', opts.outputPath);
+      log.debug('output started:', tempOutputPath);
 
       const videoSink = new EncodedPacketSink(videoTrack);
       const audioSink = new EncodedPacketSink(audioTrack);
@@ -270,10 +276,14 @@ export class MediabunnyMuxer {
       // mediabunny の edit list (先頭の空 edit + ctts v1) は本家 NNDD (AIR) で再生できないため、ffmpeg 出力と同じ形に直す。
       // 直せなくても Chromium では再生できるので、失敗は警告にとどめる
       try {
-        normalizeMp4EditLists(opts.outputPath);
+        normalizeMp4EditLists(tempOutputPath);
       } catch (e) {
         log.warn('edit list の補正に失敗 (補正なしのまま続行):', e);
       }
+      // 結合結果を検証してから本番のパスへ移す (壊れたファイルをライブラリに残さない)
+      await verifyMp4(tempOutputPath);
+      try { fs.unlinkSync(opts.outputPath); } catch { /* なければ無視 */ }
+      fs.renameSync(tempOutputPath, opts.outputPath);
       const stat = fs.statSync(opts.outputPath);
       log.info('mux finalized:', opts.outputPath, `${stat.size} bytes`);
       opts.onProgress?.(totalMs ?? 0, totalMs);
@@ -285,8 +295,8 @@ export class MediabunnyMuxer {
             log.warn('output.cancel() failed during error handling:', cancelErr);
           });
         }
-        // 出力を作り始めたあとの失敗・停止監視による中止は、書きかけの出力先を残さない
-        await removeOutput(opts.outputPath);
+        // 出力を作り始めたあとの失敗・停止監視による中止は、書きかけの一時ファイルを残さない
+        await removeOutput(tempOutputPath);
       }
       throw e;
     } finally {
@@ -301,4 +311,9 @@ export class MediabunnyMuxer {
       }
     }
   }
+
+  /**
+   * 結合結果の MP4 が開けて、必要なトラックを持っているかを確認する。
+   * 壊れたファイルをライブラリに残さないための検証。
+   */
 }

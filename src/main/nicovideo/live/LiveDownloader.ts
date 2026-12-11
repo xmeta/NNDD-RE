@@ -1,4 +1,5 @@
 import path from 'node:path';
+import fs from 'node:fs';
 import type { LiveEvent, LiveProgramInfo, NNDDREComment } from '@shared/types';
 import { VideoFileSuffix } from '@shared/constants/paths';
 import { NicoContext } from '../NicoContext';
@@ -286,13 +287,27 @@ export class LiveDownloader {
       live.session = null;
 
       commentList.sort((a, b) => a.vposMs - b.vposMs || a.no - b.no);
-      LocalFileHandler.writeCommentXml(
-        path.join(opts.saveDir, `${baseName}${VideoFileSuffix.COMMENT_XML}`),
-        commentList,
-        programId,
-        programId,
-        'main'
-      );
+      const commentPath = path.join(opts.saveDir, `${baseName}${VideoFileSuffix.COMMENT_XML}`);
+      // コメント保存の信頼性向上: 失敗時は再試行し、書き込み結果を検証する
+      let lastErr: unknown = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          LocalFileHandler.writeCommentXml(commentPath, commentList, programId, programId, 'main');
+          if (!fs.existsSync(commentPath) || fs.statSync(commentPath).size <= 0) {
+            throw new Error('コメントXMLの書き込み結果が空です');
+          }
+          lastErr = null;
+          break;
+        } catch (e) {
+          lastErr = e;
+          log.warn(`comment save attempt ${attempt + 1}/3 failed:`, e);
+          await new Promise<void>((r) => setTimeout(r, 500));
+        }
+      }
+      if (lastErr) {
+        log.error('comment save failed after retries:', lastErr);
+        throw (lastErr instanceof Error ? lastErr : new Error(String(lastErr)));
+      }
       log.info(`comments saved: ${commentList.length}`);
 
       opts.onPhaseChange?.('thumb');

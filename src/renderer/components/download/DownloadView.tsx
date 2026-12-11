@@ -351,6 +351,11 @@ export function DownloadView(): JSX.Element {
                         {it.isCommentDiff ? '💬 コメント差分' : '💬 コメントのみ'}
                       </span>
                     )}
+                    {it.resumed && (
+                      <span className="ml-1.5 text-xs px-1 py-0.5 rounded bg-blue-700 text-white" title="前回中断からの再開">
+                        ↻ 再開
+                      </span>
+                    )}
                     <span className="text-nndd-subtext ml-2 text-xs">
                       ({it.videoId})
                     </span>

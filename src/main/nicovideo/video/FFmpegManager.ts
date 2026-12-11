@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import { BinaryInstaller } from '../../util/BinaryInstaller';
 import { createLogger } from '../../util/Logger';
 import { concatBinary } from './SegmentConcat';
+import { ensureFreeSpace } from '../../util/diskSpace';
+import { verifyMp4 } from './verifyMp4';
 
 const log = createLogger('FFmpeg');
 
@@ -69,7 +71,12 @@ export class FFmpegManager {
     );
     log.debug('audio combined:', audioCombined);
 
-    // 3. ffmpeg で mux
+    // ディスク容量チェック
+    const inputBytes = fs.statSync(videoCombined).size + fs.statSync(audioCombined).size;
+    ensureFreeSpace(path.dirname(opts.outputPath), inputBytes * 1.2 + 256 * 1024 * 1024, 'ffmpeg結合');
+
+    // 3. ffmpeg で mux (原子的に: 一時ファイルへ書いてから名前変更)
+    const tempOutputPath = opts.outputPath + '.part';
     const args = [
       '-y',
       '-loglevel', 'error',
@@ -78,17 +85,19 @@ export class FFmpegManager {
       '-c:v', 'copy',
       '-c:a', 'copy',
       '-movflags', '+faststart',
-      opts.outputPath
+      tempOutputPath
     ];
     try {
       await this.runFfmpeg(args, opts.signal, opts.onProgress);
+      // 検証: 出力が開けて必要なトラックを持つことを確認
+      await verifyMp4(tempOutputPath);
+      try { fs.unlinkSync(opts.outputPath); } catch { /* なければ無視 */ }
+      fs.renameSync(tempOutputPath, opts.outputPath);
+      const stat = fs.statSync(opts.outputPath);
+      log.info('mux finalized:', opts.outputPath, `${stat.size} bytes`);
     } catch (e) {
-      // 書きかけの mp4 を残すとライブラリのスキャンに壊れたファイルとして拾われる
-      try {
-        fs.unlinkSync(opts.outputPath);
-      } catch {
-        // 出力が無ければ無視
-      }
+      // 書きかけの一時ファイルを残さない
+      try { fs.unlinkSync(tempOutputPath); } catch { /* なければ無視 */ }
       throw e;
     }
 

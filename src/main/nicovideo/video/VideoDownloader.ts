@@ -166,14 +166,25 @@ export class VideoDownloader {
 
     opts.onPhaseChange?.('merge');
     ensureDirSync(path.dirname(opts.outputPath));
-    await concatBinary(
-      [
-        audioInitPath,
-        ...audioVariant.segments.map((s) => path.join(audioDir, s.filename))
-      ],
-      opts.outputPath,
-      (copied, total) => opts.onConcatProgress?.(total > 0 ? copied / total : 0)
-    );
+    const tempOutputPath = opts.outputPath + '.part';
+    try {
+      await concatBinary(
+        [
+          audioInitPath,
+          ...audioVariant.segments.map((s) => path.join(audioDir, s.filename))
+        ],
+        tempOutputPath,
+        (copied, total) => opts.onConcatProgress?.(total > 0 ? copied / total : 0)
+      );
+      // 検証してから本番のパスへ移す
+      const { verifyMp4 } = await import('./verifyMp4');
+      await verifyMp4(tempOutputPath, { needVideo: false });
+      try { fs.unlinkSync(opts.outputPath); } catch { /* なければ無視 */ }
+      fs.renameSync(tempOutputPath, opts.outputPath);
+    } catch (e) {
+      try { fs.unlinkSync(tempOutputPath); } catch { /* なければ無視 */ }
+      throw e;
+    }
   }
 
   /** master playlist が手元にある場合の映像+音声DL・結合 (生放送のタイムシフト用) */
@@ -333,7 +344,14 @@ export class VideoDownloader {
       };
       log.info('mux implementation:', muxImpl);
       if (muxImpl === 'mediabunny') {
-        await MediabunnyMuxer.merge(mergeOpts);
+        try {
+          await MediabunnyMuxer.merge(mergeOpts);
+        } catch (e) {
+          if (opts.signal?.aborted) throw e;
+          log.warn('mediabunny merge failed, falling back to ffmpeg:', e);
+          try { fs.unlinkSync(opts.outputPath + '.part'); } catch { /* なければ無視 */ }
+          await FFmpegManager.merge(mergeOpts);
+        }
       } else {
         await FFmpegManager.merge(mergeOpts);
       }

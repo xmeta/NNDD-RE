@@ -2,6 +2,7 @@ import { app, BrowserWindow, nativeTheme } from 'electron';
 import { IpcChannel } from '@shared/types';
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
 import { electronApp, optimizer, is } from '@electron-toolkit/utils';
 import { LibraryManager } from './db/LibraryManager';
 import { getConfigStore } from './config/ConfigStore';
@@ -212,6 +213,25 @@ app.whenReady().then(async () => {
   migrateDir(path.join(docsDir, 'NNDD-rebuild'), path.join(docsDir, 'NNDD-RE'));
 
   // ライブラリ (DB) 初期化 — DB は常にデフォルト位置 (Documents/NNDD-RE/)
+  // 起動時に古い一時ディレクトリを掃除する (中断されたダウンロードの残骸)
+  const cleanupOldTempDirs = (base: string): void => {
+    if (!fs.existsSync(base)) return;
+    const maxAgeMs = 24 * 60 * 60 * 1000;
+    for (const name of fs.readdirSync(base)) {
+      const p = path.join(base, name);
+      try {
+        const st = fs.statSync(p);
+        if (Date.now() - st.mtimeMs > maxAgeMs) {
+          fs.rmSync(p, { recursive: true, force: true });
+        }
+      } catch {
+        // ignore
+      }
+    }
+  };
+  cleanupOldTempDirs(path.join(os.tmpdir(), 'nndd-live-dl'));
+  cleanupOldTempDirs(path.join(os.tmpdir(), 'nndd-video-dl'));
+
   const config = getConfigStore();
   setLogLevel(config.get('logLevel'));
   library = LibraryManager.createDefault();

@@ -583,6 +583,9 @@ export function LibraryView(): JSX.Element {
                   ⬇ 動画をダウンロード
                 </MenuItem>
               )}
+              <MenuItem onClick={() => { showToast(enqueueDownload(ctxVideoId, false, undefined, true)); setCtxMenu(null); }}>
+                ♻ 再ダウンロード (上書き)
+              </MenuItem>
               <MenuItem onClick={() => { showToast(enqueueDownload(ctxVideoId, true, 'commentDiff')); setCtxMenu(null); }}>
                 💬 コメント差分取得 (今コメ更新)
               </MenuItem>

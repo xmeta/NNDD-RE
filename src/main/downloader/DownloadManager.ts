@@ -29,6 +29,8 @@ import { LibraryManager } from '../db/LibraryManager';
 import { getConfigStore } from '../config/ConfigStore';
 import { createLogger } from '../util/Logger';
 import { ensureDirSync } from '../util/ensureDir';
+import { Notification } from 'electron';
+import { ensureFreeSpace } from '../util/diskSpace';
 import { track } from '../telemetry/Telemetry';
 
 const log = createLogger('DownloadManager');
@@ -76,6 +78,8 @@ export interface EnqueueOptions {
   commentDiff?: boolean;
   /** 音声のみ (.m4a、映像トラックなし) */
   audioOnly?: boolean;
+  /** 重複スキップを無視して強制的に再ダウンロードする */
+  force?: boolean;
   /**
    * 生放送 (videoId が lv12345) で、未予約・未視聴のタイムシフトの予約と視聴開始を自動で行う。
    * 視聴開始で視聴期限のカウントが始まり取り消せないため、ユーザーの確認後に指定する
@@ -201,6 +205,7 @@ export class DownloadManager extends EventEmitter {
       isCommentDiff: opts.commentDiff ?? false,
       isVideoOnly: opts.videoOnly ?? false,
       isAudioOnly: opts.audioOnly ?? false,
+      force: opts.force ?? false,
       isLive,
       activateTimeshift: isLive ? (opts.activateTimeshift ?? false) : undefined,
       isRecording: isLive && (opts.record ?? false),
@@ -450,12 +455,37 @@ export class DownloadManager extends EventEmitter {
     const ac = new AbortController();
     this.running.set(item.id, ac);
     item.startTime = new Date();
+    // 中断されたダウンロードの残骸があれば再開扱いにする
+    const resumeDirs = [
+      path.join(os.tmpdir(), 'nndd-live-dl', item.videoId.replace(/[^a-zA-Z0-9_-]/g, '_')),
+      path.join(os.tmpdir(), 'nndd-video-dl', item.videoId.replace(/[^a-zA-Z0-9_-]/g, '_'))
+    ];
+    item.resumed = resumeDirs.some((d) => {
+      try { return fs.existsSync(d) && fs.readdirSync(d).length > 0; } catch { return false; }
+    });
     try {
+      // 同じ動画の重複ダウンロードを防ぐ: 通常の動画DL (音声のみを除く) で、force でない場合のみスキップ
+      if (!item.isLive && !item.isCommentOnly && !item.isCommentDiff && !item.isVideoOnly && !item.isAudioOnly && !item.force) {
+        const existing = this.library.videoDao.getByKey(item.videoId, true);
+        if (existing && !isCommentOnlyUri(existing.uri) && fs.existsSync(existing.uri)) {
+          const isAudioFile = existing.uri.toLowerCase().endsWith('.m4a');
+          // 通常の動画DL なので既存が音声ファイル (.m4a) の場合は不一致としてスキップしない
+          if (!isAudioFile) {
+            item.videoName = path.basename(existing.uri);
+            item.progress = 1;
+            item.endTime = new Date();
+            item.message = '既にダウンロード済みのためスキップ';
+            this.updateStatus(item, DownloadStatusType.SKIPPED);
+            return;
+          }
+        }
+      }
       if (item.isLive) {
         await this.runLiveItem(item, ac);
         item.progress = 1;
         item.endTime = new Date();
         this.updateStatus(item, DownloadStatusType.SUCCESS);
+        this.notifyComplete(item);
         return;
       }
       this.updateStatus(item, DownloadStatusType.WATCH);
@@ -679,6 +709,7 @@ export class DownloadManager extends EventEmitter {
       item.progress = 1;
       item.endTime = new Date();
       this.updateStatus(item, DownloadStatusType.SUCCESS);
+      this.notifyComplete(item);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       item.errorMessage = msg;
@@ -716,7 +747,10 @@ export class DownloadManager extends EventEmitter {
    */
   private async runLiveItem(item: DownloadQueueItem, ac: AbortController): Promise<void> {
     const signal = ac.signal;
-    const tempDir = path.join(os.tmpdir(), 'nndd-live-dl', item.id);
+    // tempDir は videoId で固定し、再試行時に取得済みセグメントを再利用できるようにする
+    const tempDir = path.join(os.tmpdir(), 'nndd-live-dl', item.videoId.replace(/[^a-zA-Z0-9_-]/g, '_'));
+    // ディスク容量チェック (最低 1GB)
+    ensureFreeSpace(item.saveDir || os.tmpdir(), 1024 * 1024 * 1024, 'ダウンロード');
     const record = item.isRecording ?? false;
     if (LivePlayerManager.get().isWatching(item.videoId.toLowerCase())) {
       // 同じ番組を視聴ウィンドウで開いていると、ダウンロード側の視聴開始で視聴ウィンドウが切断される
@@ -725,6 +759,7 @@ export class DownloadManager extends EventEmitter {
     }
     // コールバック内で更新するため、型の絞り込みで 'connect' に固定されないよう断言しておく
     let phase = 'connect' as LiveDownloadPhase;
+    let segmentPhaseStart = Date.now();
     // 録画は先頭のタイムスタンプを揃える必要があるため常に mediabunny。タイムシフトは設定に従う
     const muxImpl = record ? 'mediabunny' : (getConfigStore().get('downloadMuxImplementation') ?? 'mediabunny');
     this.updateStatus(item, DownloadStatusType.WATCH);
@@ -749,6 +784,7 @@ export class DownloadManager extends EventEmitter {
         },
         onPhaseChange: (p, detail) => {
           phase = p;
+          if (p === 'video_segments' || p === 'audio_segments') segmentPhaseStart = Date.now();
           item.message =
             p === 'merge' && muxImpl === 'mediabunny'
               ? 'mediabunnyで結合中'
@@ -765,7 +801,10 @@ export class DownloadManager extends EventEmitter {
           const pct = done / total;
           // 映像→音声の順に 0〜0.45、0.45〜0.9 (結合・コメント・サムネは残り)
           item.progress = phase === 'audio_segments' ? 0.45 + pct * 0.45 : pct * 0.45;
-          item.message = `${LIVE_PHASE_LABEL[phase]} ${(item.progress * 100).toFixed(1)}% (${done}/${total})`;
+          const liveElapsed = (Date.now() - segmentPhaseStart) / 1000;
+          const liveRate = liveElapsed > 0 ? done / liveElapsed : 0;
+          const liveEta = liveRate > 0 ? Math.ceil((total - done) / liveRate) : 0;
+          item.message = `${LIVE_PHASE_LABEL[phase]} ${(item.progress * 100).toFixed(1)}% (${done}/${total}) ${liveRate.toFixed(1)}seg/s 残り約${liveEta}s`;
           this.emit('change', item);
         },
         onMergeProgress: (currentMs, totalMs) => {
@@ -815,15 +854,17 @@ export class DownloadManager extends EventEmitter {
         description: result.program.description
       };
       this.library.videoDao.insertOrUpdate(video, this.library.videoDao.ensureFileDir(item.saveDir));
+      // 成功時のみ一時ファイルを掃除する (失敗時は再開のため残す)
+      fs.promises.rm(tempDir, { recursive: true, force: true }).catch((e) => {
+        log.warn('live download tempDir cleanup failed:', e);
+      });
     } catch (e) {
       // 放送の開始前に停止した場合は、録画していないのでキャンセル扱いにする (失敗としてリトライさせない)
       if (record && stop.signal.aborted && phase === 'waiting') ac.abort();
       throw e;
     } finally {
       this.recordStops.delete(item.id);
-      fs.promises.rm(tempDir, { recursive: true, force: true }).catch((e) => {
-        log.warn('live download tempDir cleanup failed:', e);
-      });
+      // 失敗時は再開のため tempDir を残す
     }
   }
 
@@ -846,7 +887,9 @@ export class DownloadManager extends EventEmitter {
           '音声のみダウンロードは yt-dlp フォールバックに対応していません。設定の「ネイティブ動画ダウンローダーを使用」を有効にしてください。'
         );
       }
-      const tempDir = path.join(os.tmpdir(), 'nndd-video-dl', item.id);
+      const tempDir = path.join(os.tmpdir(), 'nndd-video-dl', item.videoId.replace(/[^a-zA-Z0-9_-]/g, '_'));
+      ensureFreeSpace(item.saveDir || os.tmpdir(), 1024 * 1024 * 1024, 'ダウンロード');
+      let audioSegStart = 0;
       try {
         await VideoDownloader.download(watch, {
           outputPath,
@@ -867,22 +910,29 @@ export class DownloadManager extends EventEmitter {
             if (total <= 0) return;
             const pct = done / total;
             item.progress = pct * 0.9;
-            item.message = `${NATIVE_PHASE_LABEL['audio_segments']} ${(item.progress * 100).toFixed(1)}% (${done}/${total})`;
+            if (audioSegStart === 0) audioSegStart = Date.now();
+            const audioElapsed = (Date.now() - audioSegStart) / 1000;
+            const audioRate = audioElapsed > 0 ? done / audioElapsed : 0;
+            const audioEta = audioRate > 0 ? Math.ceil((total - done) / audioRate) : 0;
+            item.message = `${NATIVE_PHASE_LABEL['audio_segments']} ${(item.progress * 100).toFixed(1)}% (${done}/${total}) ${audioRate.toFixed(1)}seg/s 残り約${audioEta}s`;
             this.emit('change', item);
           }
         });
-      } finally {
         fs.promises.rm(tempDir, { recursive: true, force: true }).catch((e) => {
           log.warn('native audio download tempDir cleanup failed:', e);
         });
+      } catch (e) {
+        throw e;
       }
       return;
     }
 
     if (useNative) {
-      const tempDir = path.join(os.tmpdir(), 'nndd-video-dl', item.id);
+      const tempDir = path.join(os.tmpdir(), 'nndd-video-dl', item.videoId.replace(/[^a-zA-Z0-9_-]/g, '_'));
       const muxImpl = getConfigStore().get('downloadMuxImplementation') ?? 'mediabunny';
+      ensureFreeSpace(item.saveDir || os.tmpdir(), 1024 * 1024 * 1024, 'ダウンロード');
       let currentPhase: VideoDownloadPhase = 'session';
+      let segmentPhaseStart = Date.now();
       let lastMergeEmit = 0;
       try {
         await VideoDownloader.download(watch, {
@@ -891,6 +941,7 @@ export class DownloadManager extends EventEmitter {
           signal,
           onPhaseChange: (phase) => {
             currentPhase = phase;
+            if (phase === 'video_segments' || phase === 'audio_segments') segmentPhaseStart = Date.now();
             item.message = phase === 'merge'
               ? (muxImpl === 'mediabunny' ? 'mediabunnyで結合中' : NATIVE_PHASE_LABEL[phase])
               : NATIVE_PHASE_LABEL[phase];
@@ -906,7 +957,10 @@ export class DownloadManager extends EventEmitter {
             if (total <= 0) return;
             const pct = done / total;
             item.progress = currentPhase === 'audio_segments' ? 0.5 + pct * 0.5 : pct * 0.5;
-            item.message = `${NATIVE_PHASE_LABEL[currentPhase]} ${(item.progress * 100).toFixed(1)}% (${done}/${total})`;
+            const nativeElapsed = (Date.now() - segmentPhaseStart) / 1000;
+            const nativeRate = nativeElapsed > 0 ? done / nativeElapsed : 0;
+            const nativeEta = nativeRate > 0 ? Math.ceil((total - done) / nativeRate) : 0;
+            item.message = `${NATIVE_PHASE_LABEL[currentPhase]} ${(item.progress * 100).toFixed(1)}% (${done}/${total}) ${nativeRate.toFixed(1)}seg/s 残り約${nativeEta}s`;
             this.emit('change', item);
           },
           onMergeProgress: (currentMs, totalMs) => {
@@ -932,6 +986,9 @@ export class DownloadManager extends EventEmitter {
             this.emit('change', item);
           }
         });
+        fs.promises.rm(tempDir, { recursive: true, force: true }).catch((e) => {
+          log.warn('native download tempDir cleanup failed:', e);
+        });
         return;
       } catch (e) {
         if (signal.aborted) throw e;
@@ -945,10 +1002,6 @@ export class DownloadManager extends EventEmitter {
         item.progress = 0;
         this.updateStatus(item, DownloadStatusType.VIDEO);
         try { fs.unlinkSync(outputPath); } catch { /* なければ無視 */ }
-      } finally {
-        fs.promises.rm(tempDir, { recursive: true, force: true }).catch((e) => {
-          log.warn('native download tempDir cleanup failed:', e);
-        });
       }
     }
 
@@ -969,5 +1022,18 @@ export class DownloadManager extends EventEmitter {
   ): void {
     item.status = status;
     this.emit('change', item);
+  }
+
+  private notifyComplete(item: DownloadQueueItem): void {
+    try {
+      if (!Notification.isSupported()) return;
+      const n = new Notification({
+        title: 'ダウンロード完了',
+        body: item.videoName || item.videoId
+      });
+      n.show();
+    } catch {
+      // 通知失敗は無視
+    }
   }
 }

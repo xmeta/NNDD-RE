@@ -209,6 +209,7 @@ export const IpcChannel = {
 
   // システム
   SYS_OPEN_PATH: 'nndd:sys:openPath',
+  SYS_GET_FREE_BYTES: 'nndd:sys:getFreeBytes',
   SYS_CHOOSE_DIRECTORY: 'nndd:sys:chooseDirectory',
   /** ファイル選択ダイアログ (filters?: Electron.FileFilter[]) → string | null */
   SYS_CHOOSE_FILE: 'nndd:sys:chooseFile',
@@ -341,6 +342,7 @@ export const IpcChannel = {
   LOG_EXPORT_HISTORY: 'nndd:log:exportHistory',
   LOG_EXPORT_SYNC: 'nndd:log:exportSync',
   LOG_EXPORT_DELETE: 'nndd:log:exportDelete',
+  LOG_EXPORT_LOCAL: 'nndd:log:exportLocal',
 
   // niconicoモード WebContentsView制御 (one-way)
   PLAYER_NICONICO_INIT: 'nndd:player:niconico:init',

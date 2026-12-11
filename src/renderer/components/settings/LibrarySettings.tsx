@@ -26,6 +26,15 @@ type SortDir = 'asc' | 'desc';
  */
 
 export function DownloadSettings(): JSX.Element {
+  const [libraryRoot] = useConfig<string>('libraryRoot', '');
+  const [freeBytes, setFreeBytes] = useState<number | null>(null);
+  useEffect(() => {
+    const dir = libraryRoot || '';
+    if (!dir) { setFreeBytes(null); return; }
+    window.nndd.invoke<number | null>(window.nndd.channels.SYS_GET_FREE_BYTES, dir)
+      .then((v) => setFreeBytes(v))
+      .catch(() => setFreeBytes(null));
+  }, [libraryRoot]);
   const [maxConcurrent, setMaxConcurrent] = useConfig<number>(
     'maxConcurrentDownloads',
     2
@@ -165,6 +174,11 @@ export function DownloadSettings(): JSX.Element {
           hint="秒 (0=リトライなし。コメント取得でtoo many request (429) 時の待機時間、最大5回リトライ)"
         >
           <NumberCommitInput min={0} max={300} step={10} value={comment429RetryWaitSec} onCommit={setComment429RetryWaitSec} />
+        </Row>
+        <Row label="保存先の空き容量" hint="ライブラリ保存先ドライブの空き容量">
+          <span className="text-sm text-gray-600">
+            {freeBytes === null ? '取得できません' : `${(freeBytes / 1024 / 1024 / 1024).toFixed(1)} GB`}
+          </span>
         </Row>
       </Section>
     </SettingsPage>

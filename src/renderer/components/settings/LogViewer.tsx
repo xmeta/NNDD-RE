@@ -52,6 +52,13 @@ export function LogViewer(): JSX.Element {
     }
   };
 
+  const handleExport = async (): Promise<void> => {
+    const p = await window.nndd.invoke<string | null>(window.nndd.channels.LOG_EXPORT_LOCAL);
+    if (p) {
+      await window.nndd.invoke(window.nndd.channels.SYS_OPEN_PATH, p);
+    }
+  };
+
   const handleRotationChange = (patch: Partial<LogRotation>): void => {
     void setLogRotation({ ...logRotation, ...patch });
   };
@@ -90,6 +97,7 @@ export function LogViewer(): JSX.Element {
         <Btn onClick={handleOpen} disabled={!logPath}>
           ファイルを開く
         </Btn>
+        <Btn onClick={() => void handleExport()}>エクスポート</Btn>
         <Btn onClick={() => setSendOpen(true)}>開発者に送信</Btn>
         <Btn variant="danger" onClick={handleClear}>
           ログをクリア
