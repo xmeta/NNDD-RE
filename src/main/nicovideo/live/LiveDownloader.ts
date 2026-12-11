@@ -70,6 +70,8 @@ export interface LiveDownloadOptions {
   onProgress?: (done: number, total: number) => void;
   /** 結合 (mux) の進捗 (処理した位置 ms / 全体の長さ ms。分からなければ null) */
   onMergeProgress?: (currentMs: number, totalMs: number | null) => void;
+  /** セグメント連結 (結合の準備) の進捗 (0..1) */
+  onConcatProgress?: (fraction: number) => void;
   /** 録画の進捗。record のみ */
   onRecordProgress?: (p: RecordProgress & { comments: number }) => void;
   /** 番組情報が分かった時点 (タイトルを DL リストに出すため) */
@@ -266,7 +268,8 @@ export class LiveDownloader {
           fetcher,
           onPhaseChange: (phase, detail) => opts.onPhaseChange?.(phase, detail),
           onProgress: opts.onProgress,
-          onMergeProgress: opts.onMergeProgress
+          onMergeProgress: opts.onMergeProgress,
+          onConcatProgress: opts.onConcatProgress
         });
         durationSec =
           program.endTimeMs > program.beginTimeMs ? Math.round((program.endTimeMs - program.beginTimeMs) / 1000) : 0;
@@ -396,7 +399,8 @@ export class LiveDownloader {
       tempDir: opts.tempDir,
       normalizeStart: true,
       signal: opts.signal,
-      onProgress: opts.onMergeProgress
+      onProgress: opts.onMergeProgress,
+      onConcatProgress: opts.onConcatProgress
     });
 
     // 最後のコメントが届くのを少し待つ (結合している間に過ぎた分は差し引く)

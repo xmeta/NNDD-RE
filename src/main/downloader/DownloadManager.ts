@@ -777,6 +777,16 @@ export class DownloadManager extends EventEmitter {
           item.message = totalMs && totalMs > 0 ? `${base} ${Math.min(100, Math.floor((currentMs / totalMs) * 100))}%` : base;
           this.emit('change', item);
         },
+        onConcatProgress: (fraction) => {
+          // セグメント連結は数分かかるので、止まって見えないよう準備の進み具合を出す
+          const now = Date.now();
+          if (now - lastMergeEmit < 500) return;
+          lastMergeEmit = now;
+          const base = muxImpl === 'mediabunny' ? 'mediabunnyで結合中' : LIVE_PHASE_LABEL.merge;
+          item.message = `${base} (準備 ${Math.floor(fraction * 100)}%)`;
+          item.progress = 0.95 + fraction * 0.04;
+          this.emit('change', item);
+        },
         onRecordProgress: (p) => {
           if (stop.signal.aborted) return; // 停止要求後は「停止しています」の表示を上書きしない
           // 長さの分からない処理なので進捗バーは動かさず、メッセージで経過を見せる
@@ -873,6 +883,7 @@ export class DownloadManager extends EventEmitter {
       const tempDir = path.join(os.tmpdir(), 'nndd-video-dl', item.id);
       const muxImpl = getConfigStore().get('downloadMuxImplementation') ?? 'mediabunny';
       let currentPhase: VideoDownloadPhase = 'session';
+      let lastMergeEmit = 0;
       try {
         await VideoDownloader.download(watch, {
           outputPath,
@@ -896,6 +907,28 @@ export class DownloadManager extends EventEmitter {
             const pct = done / total;
             item.progress = currentPhase === 'audio_segments' ? 0.5 + pct * 0.5 : pct * 0.5;
             item.message = `${NATIVE_PHASE_LABEL[currentPhase]} ${(item.progress * 100).toFixed(1)}% (${done}/${total})`;
+            this.emit('change', item);
+          },
+          onMergeProgress: (currentMs, totalMs) => {
+            // 結合の進捗。呼ばれる回数が多いので、表示は一定間隔に間引く
+            const now = Date.now();
+            if (now - lastMergeEmit < 500) return;
+            lastMergeEmit = now;
+            const base = muxImpl === 'mediabunny' ? 'mediabunnyで結合中' : NATIVE_PHASE_LABEL.merge;
+            item.message = totalMs && totalMs > 0 ? `${base} ${Math.min(100, Math.floor((currentMs / totalMs) * 100))}%` : base;
+            this.emit('change', item);
+          },
+          onConcatProgress: (fraction) => {
+            // セグメント連結は数分かかるので、止まって見えないよう準備の進み具合を出す
+            const now = Date.now();
+            if (now - lastMergeEmit < 500) return;
+            lastMergeEmit = now;
+            // 音声のみは連結だけで終わるので、結合の実装名は出さない
+            const base = item.isAudioOnly
+              ? '音声を結合中'
+              : muxImpl === 'mediabunny' ? 'mediabunnyで結合中' : NATIVE_PHASE_LABEL.merge;
+            item.message = `${base} (準備 ${Math.floor(fraction * 100)}%)`;
+            item.progress = 0.95 + fraction * 0.04;
             this.emit('change', item);
           }
         });

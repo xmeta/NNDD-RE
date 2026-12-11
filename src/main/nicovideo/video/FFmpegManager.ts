@@ -27,6 +27,8 @@ export interface MergeSegmentsOptions {
   tempDir: string;
   /** 進捗コールバック (時間 ms / 動画長 ms 推定) */
   onProgress?: (currentMs: number, totalMs: number | null) => void;
+  /** セグメント連結 (結合の準備) の進捗 (0..1) */
+  onConcatProgress?: (fraction: number) => void;
   signal?: AbortSignal;
 }
 
@@ -51,16 +53,19 @@ export class FFmpegManager {
     const audioCombined = path.join(opts.tempDir, '_audio.mp4');
 
     // 1. 映像セグメント結合 (init + segments のバイナリ連結)
+    // 準備段階の進捗は全体の前半 (0〜0.5)、音声は後半 (0.5〜1) として知らせる
     await concatBinary(
       [opts.videoInitPath, ...opts.videoSegmentPaths],
-      videoCombined
+      videoCombined,
+      (copied, total) => opts.onConcatProgress?.(total > 0 ? (copied / total) * 0.5 : 0)
     );
     log.debug('video combined:', videoCombined);
 
     // 2. 音声セグメント結合
     await concatBinary(
       [opts.audioInitPath, ...opts.audioSegmentPaths],
-      audioCombined
+      audioCombined,
+      (copied, total) => opts.onConcatProgress?.(0.5 + (total > 0 ? (copied / total) * 0.5 : 0))
     );
     log.debug('audio combined:', audioCombined);
 
@@ -75,7 +80,17 @@ export class FFmpegManager {
       '-movflags', '+faststart',
       opts.outputPath
     ];
-    await this.runFfmpeg(args, opts.signal, opts.onProgress);
+    try {
+      await this.runFfmpeg(args, opts.signal, opts.onProgress);
+    } catch (e) {
+      // 書きかけの mp4 を残すとライブラリのスキャンに壊れたファイルとして拾われる
+      try {
+        fs.unlinkSync(opts.outputPath);
+      } catch {
+        // 出力が無ければ無視
+      }
+      throw e;
+    }
 
     // 中間ファイル削除
     try {

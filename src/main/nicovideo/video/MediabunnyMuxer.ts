@@ -22,6 +22,51 @@ const log = createLogger('MediabunnyMuxer');
 const IN_MEMORY_FAST_START_MAX_BYTES = 1024 * 1024 * 1024;
 
 /**
+ * 結合がこの時間進まなかったら中止する。
+ * 2 トラックの転写は数分で終わるので、これを超えるのは異常 (書き込み先の停止など)。
+ * いつまでも「結合中」で止めず、エラーにして再試行させる。
+ */
+const STALL_TIMEOUT_MS = 10 * 60_000;
+
+/** 停止監視の確認間隔 */
+const STALL_CHECK_INTERVAL_MS = 15_000;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * 失敗した結合の出力を消す。中途半端な mp4 を残すとライブラリのスキャンに壊れたファイルとして拾われる。
+ * Windows では書き込み中の削除が失敗する (EBUSY) ことがあるので、少し待って数回試す。
+ */
+async function removeOutput(filePath: string): Promise<void> {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      await fs.promises.rm(filePath, { force: true });
+      return;
+    } catch (e) {
+      if (attempt === 3) {
+        log.warn('失敗した出力ファイルを削除できませんでした:', filePath, e);
+        return;
+      }
+      await sleep(200);
+    }
+  }
+}
+
+function sumSize(files: string[]): number {
+  let total = 0;
+  for (const f of files) {
+    try {
+      total += fs.statSync(f).size;
+    } catch {
+      // 読めないファイルは合計しない
+    }
+  }
+  return total;
+}
+
+/**
  * mediabunny (JS実装、ffmpeg非依存) を用いて HLS fMP4 セグメントを 1本の MP4 に結合する。
  * FFmpegManager.merge の代替実装。動作検証段階のため、失敗時は自動フォールバックせず
  * 詳細ログを出して原因を追いやすくする方針 (呼び出し元 DownloadManager 側で制御)。
@@ -38,20 +83,49 @@ export class MediabunnyMuxer {
     const videoCombined = path.join(opts.tempDir, '_video.mp4');
     const audioCombined = path.join(opts.tempDir, '_audio.mp4');
 
-    await concatBinary([opts.videoInitPath, ...opts.videoSegmentPaths], videoCombined);
-    log.debug('video combined:', videoCombined);
-    await concatBinary([opts.audioInitPath, ...opts.audioSegmentPaths], audioCombined);
-    log.debug('audio combined:', audioCombined);
+    // 準備 (連結) の進捗。数GBだと数分かかるので、例外停止の監視もここで動かす
+    const videoFiles = [opts.videoInitPath, ...opts.videoSegmentPaths];
+    const audioFiles = [opts.audioInitPath, ...opts.audioSegmentPaths];
+    const videoBytes = sumSize(videoFiles);
+    const allBytes = videoBytes + sumSize(audioFiles);
+    let lastActivity = Date.now();
+    const touch = (): void => {
+      lastActivity = Date.now();
+    };
+    const reportConcat = (copied: number): void => {
+      touch();
+      if (allBytes > 0) opts.onConcatProgress?.(Math.min(1, copied / allBytes));
+    };
 
-    if (opts.signal?.aborted) {
-      throw new Error('mediabunny mux aborted');
-    }
-
-    const videoInput = new Input({ source: new FilePathSource(videoCombined), formats: ALL_FORMATS });
-    const audioInput = new Input({ source: new FilePathSource(audioCombined), formats: ALL_FORMATS });
+    // 進まないまま終わらないよう、準備も含めて全体を監視する
+    let stalled = false;
+    const concatAbort = new AbortController();
     let output: Output<Mp4OutputFormat, FilePathTarget> | undefined;
+    const stallWatcher = setInterval(() => {
+      if (Date.now() - lastActivity < STALL_TIMEOUT_MS) return;
+      stalled = true;
+      log.error(`結合が ${STALL_TIMEOUT_MS / 60_000} 分進まなかったため中止します:`, opts.outputPath);
+      concatAbort.abort();
+      void output?.cancel().catch((e) => log.warn('output.cancel() failed on stall:', e));
+    }, STALL_CHECK_INTERVAL_MS);
 
     try {
+      await concatBinary(videoFiles, videoCombined, (copied) => reportConcat(copied), concatAbort.signal);
+      log.debug('video combined:', videoCombined);
+      await concatBinary(audioFiles, audioCombined, (copied) => reportConcat(videoBytes + copied), concatAbort.signal);
+      log.debug('audio combined:', audioCombined);
+    } catch (e) {
+      clearInterval(stallWatcher);
+      throw stalled ? new Error('結合が進まないため中止しました') : e;
+    }
+
+    let videoInput: Input | undefined;
+    let audioInput: Input | undefined;
+
+    try {
+      if (opts.signal?.aborted) throw new Error('mediabunny mux aborted');
+      videoInput = new Input({ source: new FilePathSource(videoCombined), formats: ALL_FORMATS });
+      audioInput = new Input({ source: new FilePathSource(audioCombined), formats: ALL_FORMATS });
       const videoTrack = await videoInput.getPrimaryVideoTrack();
       if (!videoTrack) {
         throw new Error(`mediabunny: 映像トラックが見つかりません (${videoCombined})`);
@@ -140,6 +214,7 @@ export class MediabunnyMuxer {
           await output.cancel();
           throw new Error('mediabunny mux aborted');
         }
+        if (stalled) throw new Error('結合が進まないため中止しました');
         const shifted = packet.timestamp - startBase + REORDER_MARGIN_SEC;
         if (videoIsFirst && shifted < 0) {
           videoTimestampOffset = shifted;
@@ -153,6 +228,7 @@ export class MediabunnyMuxer {
         videoIsFirst = false;
         videoPacketCount++;
         if (videoPacketCount % 50 === 0) {
+          touch();
           opts.onProgress?.(Math.round(adjusted.timestamp * 1000), totalMs);
         }
       }
@@ -167,6 +243,7 @@ export class MediabunnyMuxer {
           await output.cancel();
           throw new Error('mediabunny mux aborted');
         }
+        if (stalled) throw new Error('結合が進まないため中止しました');
         const shifted = packet.timestamp - startBase + REORDER_MARGIN_SEC;
         if (audioIsFirst && shifted < 0) {
           audioTimestampOffset = shifted;
@@ -179,10 +256,16 @@ export class MediabunnyMuxer {
         );
         audioIsFirst = false;
         audioPacketCount++;
+        // 映像の転写が終わったあとも表示が止まらないよう、音声側でも進捗を出す
+        if (audioPacketCount % 500 === 0) {
+          touch();
+          opts.onProgress?.(Math.round(adjusted.timestamp * 1000), totalMs);
+        }
       }
       audioSource.close();
       log.debug('audio packets written:', audioPacketCount);
 
+      touch();
       await output.finalize();
       // mediabunny の edit list (先頭の空 edit + ctts v1) は本家 NNDD (AIR) で再生できないため、ffmpeg 出力と同じ形に直す。
       // 直せなくても Chromium では再生できるので、失敗は警告にとどめる
@@ -196,15 +279,20 @@ export class MediabunnyMuxer {
       opts.onProgress?.(totalMs ?? 0, totalMs);
     } catch (e) {
       log.error('mediabunny mux failed:', e);
-      if (output && output.state !== 'finalized' && output.state !== 'canceled') {
-        await output.cancel().catch((cancelErr) => {
-          log.warn('output.cancel() failed during error handling:', cancelErr);
-        });
+      if (output) {
+        if (output.state !== 'finalized' && output.state !== 'canceled') {
+          await output.cancel().catch((cancelErr) => {
+            log.warn('output.cancel() failed during error handling:', cancelErr);
+          });
+        }
+        // 出力を作り始めたあとの失敗・停止監視による中止は、書きかけの出力先を残さない
+        await removeOutput(opts.outputPath);
       }
       throw e;
     } finally {
-      videoInput.dispose();
-      audioInput.dispose();
+      clearInterval(stallWatcher);
+      videoInput?.dispose();
+      audioInput?.dispose();
       try {
         fs.unlinkSync(videoCombined);
         fs.unlinkSync(audioCombined);

@@ -36,6 +36,8 @@ export interface VideoDownloadOptions {
   fetcher?: HlsFetcher;
   /** 結合 (mux) の進捗 (処理した位置 ms / 全体の長さ ms。分からなければ null) */
   onMergeProgress?: (currentMs: number, totalMs: number | null) => void;
+  /** セグメント連結 (結合の準備) の進捗 (0..1) */
+  onConcatProgress?: (fraction: number) => void;
 }
 
 export type VideoDownloadPhase =
@@ -169,7 +171,8 @@ export class VideoDownloader {
         audioInitPath,
         ...audioVariant.segments.map((s) => path.join(audioDir, s.filename))
       ],
-      opts.outputPath
+      opts.outputPath,
+      (copied, total) => opts.onConcatProgress?.(total > 0 ? copied / total : 0)
     );
   }
 
@@ -325,7 +328,8 @@ export class VideoDownloader {
         outputPath: opts.outputPath,
         tempDir: opts.tempDir,
         signal: opts.signal,
-        onProgress: opts.onMergeProgress
+        onProgress: opts.onMergeProgress,
+        onConcatProgress: opts.onConcatProgress
       };
       log.info('mux implementation:', muxImpl);
       if (muxImpl === 'mediabunny') {
