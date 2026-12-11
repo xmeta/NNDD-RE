@@ -8,6 +8,67 @@ import { MaintenanceMonitor } from './MaintenanceMonitor';
 
 const log = createLogger('NicoHttp');
 
+/** 再試行までの待ち時間 */
+const RETRY_DELAY_MS = 500;
+
+/**
+ * 本文の受信が途切れてから中止するまでの既定時間。
+ * 合計時間やサイズの上限ではないので、細くてもデータが届き続けるダウンロードは打ち切らない。
+ */
+const BODY_IDLE_TIMEOUT_MS = 30_000;
+
+/** 取得系 (GET/HEAD) だけ再試行する。POST/PATCH/DELETE は二重実行を避けるため対象外 */
+function isRetryableMethod(method?: string): boolean {
+  const m = (method ?? 'GET').toUpperCase();
+  return m === 'GET' || m === 'HEAD';
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * 本文の受信が idleMs 途切れたら読み取りを中止する Response を返す。
+ * ヘッダー到着でタイマーを止めているため、本文が止まったままの通信をここで打ち切る。
+ */
+function guardBody(res: Response, idleMs: number): Response {
+  if (!res.body || idleMs <= 0) return res;
+  const reader = res.body.getReader();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const stopTimer = () => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+  };
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      let stalled = false;
+      timer = setTimeout(() => {
+        stalled = true;
+        void reader.cancel().catch(() => {});
+      }, idleMs);
+      try {
+        const { done, value } = await reader.read();
+        stopTimer();
+        if (stalled) {
+          controller.error(new Error(`本文の受信が ${idleMs}ms 途切れたため中止しました`));
+        } else if (done) {
+          controller.close();
+        } else {
+          controller.enqueue(value);
+        }
+      } catch (e) {
+        stopTimer();
+        controller.error(e);
+      }
+    },
+    cancel(reason) {
+      stopTimer();
+      return reader.cancel(reason);
+    }
+  });
+  return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+}
+
 /**
  * HTTPエラー時、bodyのJSONから読み取れた errorCode 等を保持する例外。
  * 動画の「非公開/削除済み/ログイン必要」等を呼び出し元で区別するために使う。
@@ -53,8 +114,12 @@ export interface NicoHttpOptions extends Omit<RequestInit, 'headers'> {
   noCookie?: boolean;
   /** 自動的にレスポンスのSet-Cookieを取り込まない場合 true */
   noCookieReceive?: boolean;
-  /** タイムアウト (ms) */
+  /** ヘッダー到着までのタイムアウト (ms) */
   timeoutMs?: number;
+  /** 本文の受信が途切れてから中止するまでの時間 (ms)。既定 30000、0 で無効 */
+  bodyTimeoutMs?: number;
+  /** 通信エラー・タイムアウト・5xx のときに追加で試す回数 (取得系のみ)。既定 0 */
+  retries?: number;
   /** APIレスポンスをダンプするフォルダパス */
   debugDumpPath?: string;
   /** APIレスポンスのダンプ用ラベル */
@@ -72,6 +137,29 @@ export class NicoHttp {
   constructor(private readonly cookieStore: CookieStore) {}
 
   async fetch(url: string, opts: NicoHttpOptions = {}): Promise<Response> {
+    const { retries = 0, bodyTimeoutMs = BODY_IDLE_TIMEOUT_MS, ...init } = opts;
+    const canRetry = retries > 0 && isRetryableMethod(init.method);
+    for (let attempt = 0; ; attempt++) {
+      const isLast = !canRetry || attempt >= retries;
+      try {
+        const res = await this.fetchOnce(url, init, bodyTimeoutMs);
+        if (isLast || res.status < 500) return res;
+        // 本文は使わないので読み込まずに破棄する (遅い回線で余計に待たない)
+        await res.body?.cancel().catch(() => {});
+        log.verbose(`HTTP ${res.status}, retry ${attempt + 1}/${retries}: ${url}`);
+      } catch (e) {
+        if (isLast || init.signal?.aborted) throw e;
+        log.verbose(`request failed, retry ${attempt + 1}/${retries}: ${url}`, e);
+      }
+      await sleep(RETRY_DELAY_MS);
+    }
+  }
+
+  private async fetchOnce(
+    url: string,
+    opts: NicoHttpOptions,
+    bodyTimeoutMs: number
+  ): Promise<Response> {
     const headers: Record<string, string> = {
       ...buildDefaultHeaders(),
       ...(opts.headers ?? {})
@@ -103,9 +191,10 @@ export class NicoHttp {
         }
       }
 
-      await MaintenanceMonitor.observe(url, res);
-
-      return res;
+      // observe は本文を clone して読むため、先に監視対象にして 503 の本文が止まっても待ち続けないようにする
+      const guarded = guardBody(res, bodyTimeoutMs);
+      await MaintenanceMonitor.observe(url, guarded);
+      return guarded;
     } finally {
       if (timer) clearTimeout(timer);
     }

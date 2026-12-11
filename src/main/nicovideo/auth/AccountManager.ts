@@ -22,7 +22,7 @@ interface Profile {
   isPremium: boolean;
 }
 
-const PROFILE_TIMEOUT_MS = 8000;
+const PROFILE_TIMEOUT_MS = 30000;
 
 /**
  * ニコニコのマルチアカウント管理。
@@ -113,7 +113,8 @@ export class AccountManager {
   static async fetchProfile(store: CookieStore): Promise<Profile | null> {
     try {
       const res = await new NicoHttp(store).fetch(NicoEndpoint.me(), {
-        timeoutMs: PROFILE_TIMEOUT_MS
+        timeoutMs: PROFILE_TIMEOUT_MS,
+        retries: 1
       });
       if (!res.ok) return null;
       const json = (await res.json()) as { data?: { user?: Record<string, unknown> } };

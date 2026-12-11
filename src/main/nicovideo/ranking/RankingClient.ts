@@ -8,6 +8,9 @@ import type { NicoBffRankingItem, NicoBffRankingResponse } from '../apiTypes';
 
 const log = createLogger('RankingClient');
 
+/** 遅い回線でも取得できるよう待ち時間を長めにする */
+const RANKING_TIMEOUT_MS = 30_000;
+
 /**
  * ランキング取得 (BFF版)。
  *
@@ -32,7 +35,10 @@ export class RankingClient {
     if (tag) params.set('tag', tag);
     const url = NicoEndpoint.rankingGenre(featuredKey, params);
     log.verbose('fetch ranking (bff):', url);
-    const res = await NicoContext.get().http.getJson<NicoBffRankingResponse>(url);
+    const res = await NicoContext.get().http.getJson<NicoBffRankingResponse>(url, {
+      timeoutMs: RANKING_TIMEOUT_MS,
+      retries: 1
+    });
     const rankingData = res?.data?.response?.$getTeibanRanking?.data;
     const rawItems = rankingData?.items ?? [];
     const visibleItems = hideSensitiveContents
@@ -70,7 +76,10 @@ export class RankingClient {
   static async fetchGenres(): Promise<RankingGenreInfo[]> {
     const url = NicoEndpoint.rankingGenre('e9uj2uks', 'responseType=json');
     log.verbose('fetch ranking genres (bff):', url);
-    const res = await NicoContext.get().http.getJson<NicoBffRankingResponse>(url);
+    const res = await NicoContext.get().http.getJson<NicoBffRankingResponse>(url, {
+      timeoutMs: RANKING_TIMEOUT_MS,
+      retries: 1
+    });
     const items = res?.data?.response?.$getTeibanRankingFeaturedKeys?.data?.items ?? [];
     return items
       .filter((g) => g.isEnabled !== false)
@@ -108,7 +117,10 @@ export class RankingClient {
     let items: RankingItem[];
     try {
       const url = NicoEndpoint.rankingHotTopic(genre);
-      const res = await NicoContext.get().http.getJson<{ data?: { items?: NicoBffRankingItem[] } }>(url);
+      const res = await NicoContext.get().http.getJson<{ data?: { items?: NicoBffRankingItem[] } }>(url, {
+        timeoutMs: RANKING_TIMEOUT_MS,
+        retries: 1
+      });
       items = (res?.data?.items ?? []).map((v, idx) => ({
         rank: idx + 1,
         videoId: v.id,

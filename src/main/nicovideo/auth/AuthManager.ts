@@ -25,7 +25,7 @@ export interface FormLoginResult {
 }
 
 /** ログイン確認 API のタイムアウト */
-const LOGIN_CHECK_TIMEOUT_MS = 10000;
+const LOGIN_CHECK_TIMEOUT_MS = 30000;
 
 /** ログイン確認結果。unreachable = 通信不能 (オフライン/タイムアウト/5xx) でセッション状態は不明 */
 export type LoginState = 'ok' | 'expired' | 'unreachable';
@@ -86,7 +86,8 @@ export class AuthManager {
     if (!(await ctx.isLoggedIn())) return 'expired';
     try {
       const res = await ctx.http.fetch(NicoEndpoint.myMylists(), {
-        timeoutMs: LOGIN_CHECK_TIMEOUT_MS
+        timeoutMs: LOGIN_CHECK_TIMEOUT_MS,
+        retries: 1
       });
       if (res.status === 200) return 'ok';
       if (res.status === 401 || res.status === 403) return 'expired';

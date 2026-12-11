@@ -105,7 +105,9 @@ export async function fetchFollowingPrograms(
   if (status === 'reserved') return fetchFollowingComingSoon();
   const url = NicoEndpoint.liveFollowPrograms(status, offset);
   const json = await NicoContext.get().http.getJson<NicoLiveFollowResponse>(url, {
-    headers: LIVE_HEADERS
+    headers: LIVE_HEADERS,
+    timeoutMs: 30000,
+    retries: 1
   });
   const raw = json.data?.programs ?? [];
   const visible = raw.filter((p) => !isJikkyoGateProgram(p));
@@ -269,7 +271,9 @@ function timeshiftSettingOf(r: NicoLiveEmbeddedProgram): LiveTimeshiftSetting | 
 
 async function fetchEmbeddedData(path: string, label: string): Promise<NicoLiveEmbeddedData> {
   const html = await NicoContext.get().http.getText(`${LIVE_ORIGIN}${path}`, {
-    headers: { Referer: `${LIVE_ORIGIN}/` }
+    headers: { Referer: `${LIVE_ORIGIN}/` },
+    timeoutMs: 30000,
+    retries: 1
   });
   const props = parseEmbeddedData(html);
   if (!props) throw new Error(`${label}の解析に失敗しました`);

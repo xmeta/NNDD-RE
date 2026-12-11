@@ -33,7 +33,7 @@ const TERMS = ['last-6-months', 'last-1-month'] as const;
 /** ユーザーID取得 */
 export async function getMyUserId(): Promise<string> {
   const http = NicoContext.get().http;
-  const res = await http.fetch(NicoEndpoint.me(), { timeoutMs: 8000 });
+  const res = await http.fetch(NicoEndpoint.me(), { timeoutMs: 30000, retries: 1 });
   if (!res.ok) throw new Error(`user info failed: HTTP ${res.status}`);
   const json = await res.json() as {
     data?: { user?: { id?: string | number } };
@@ -59,7 +59,7 @@ async function getFollowingUsers(maxCount = 30): Promise<FollowingUser[]> {
 
     const url = NicoEndpoint.followingUsers(myUserId, params);
     try {
-      const res = await http.fetch(url, { timeoutMs: 10000 });
+      const res = await http.fetch(url, { timeoutMs: 30000, retries: 1 });
       if (!res.ok) {
         log.verbose(`following users: ${url} → ${res.status}`);
         break;
@@ -107,8 +107,7 @@ interface UserVideosResult {
 async function getUserRecentVideos(
   user: FollowingUser,
   pageSize = 10,
-  page = 1,
-  retried = false
+  page = 1
 ): Promise<UserVideosResult> {
   const http = NicoContext.get().http;
   const params = new URLSearchParams({
@@ -123,16 +122,8 @@ async function getUserRecentVideos(
 
   const url = NicoEndpoint.userVideos(user.id, params);
   try {
-    const res = await http.fetch(url, { timeoutMs: 8000 });
-    if (!res.ok) {
-      // 起動直後などネットワーク接続確立直後は一時的に失敗しやすいため1回だけリトライ
-      if (!retried) {
-        log.verbose(`user videos fetch ${res.status}, retrying: ${url}`);
-        await new Promise((r) => setTimeout(r, 500));
-        return getUserRecentVideos(user, pageSize, page, true);
-      }
-      return { videos: [], totalCount: 0 };
-    }
+    const res = await http.fetch(url, { timeoutMs: 30000, retries: 1 });
+    if (!res.ok) return { videos: [], totalCount: 0 };
     const json = await res.json() as NicoNvapiVideosResponse;
     const totalCount = json.data?.totalCount ?? 0;
     let videos = (json.data?.items ?? []).map((v): SearchResultItem | null => {
@@ -166,11 +157,7 @@ async function getUserRecentVideos(
     }
     return { videos, totalCount };
   } catch (e) {
-    if (!retried) {
-      log.verbose(`user videos fetch error, retrying: ${url}`, e);
-      await new Promise((r) => setTimeout(r, 500));
-      return getUserRecentVideos(user, pageSize, page, true);
-    }
+    log.verbose(`user videos fetch error: ${url}`, e);
     return { videos: [], totalCount: 0 };
   }
 }
@@ -227,7 +214,7 @@ async function enrichVideoInfo(items: SearchResultItem[]): Promise<SearchResultI
   const ids = items.map(i => i.videoId).join(',');
   const url = NicoEndpoint.videosByIds(ids);
   try {
-    const res = await http.fetch(url, { timeoutMs: 8000 });
+    const res = await http.fetch(url, { timeoutMs: 30000, retries: 1 });
     if (!res.ok) { log.verbose(`enrichVideoInfo: ${res.status}`); return items; }
     const json = await res.json() as NicoNvapiVideoBulkResponse;
     const map = new Map<string, NicoNvapiVideoBulkItem>();
@@ -266,7 +253,7 @@ async function tryFeedApi(limit: number, cursor?: string): Promise<FeedResult | 
   if (cursor) params.set('cursor', cursor);
   const url = NicoEndpoint.feedFollowingVideos(params);
   try {
-    const res = await http.fetch(url, { timeoutMs: 10000, headers: { 'Accept': 'application/json', 'Origin': NicoApi.WWW_BASE } });
+    const res = await http.fetch(url, { timeoutMs: 30000, retries: 1, headers: { 'Accept': 'application/json', 'Origin': NicoApi.WWW_BASE } });
     if (!res.ok) { log.verbose(`feed API: ${url} → ${res.status}`); return null; }
     const json = await res.json() as NicoFeedActivitiesResponse;
     if (json.code !== 'ok') { log.verbose(`feed API: code=${json.code}`); return null; }
@@ -310,7 +297,7 @@ async function getFeedActors(): Promise<FollowingUser[]> {
   const http = NicoContext.get().http;
   const url = NicoEndpoint.feedActors(100);
   try {
-    const res = await http.fetch(url, { timeoutMs: 10000, headers: { 'Accept': 'application/json', 'Origin': NicoApi.WWW_BASE } });
+    const res = await http.fetch(url, { timeoutMs: 30000, retries: 1, headers: { 'Accept': 'application/json', 'Origin': NicoApi.WWW_BASE } });
     if (!res.ok) return [];
     const json = await res.json() as NicoFeedActorsResponse;
     if (json.code !== 'ok') return [];
@@ -354,7 +341,7 @@ async function tryNicorepoFeed(limit: number, cursor?: string): Promise<FeedResu
 
   for (const url of candidateUrls) {
     try {
-      const res = await http.fetch(url, { timeoutMs: 10000 });
+      const res = await http.fetch(url, { timeoutMs: 30000, retries: 1 });
       if (!res.ok) { log.verbose(`nicorepo: ${url} → ${res.status}`); continue; }
       const json = await res.json() as NicoNicorepoResponse;
       const rawItems = parseNicorepoToItems(json.data ?? []);

@@ -33,7 +33,10 @@ export class NicoHistoryClient {
     const params = new URLSearchParams({ selectContentType: 'long', limit: String(limit) });
     if (cursor) params.set('cursor', cursor);
     const url = NicoEndpoint.watchHistory(params);
-    const res = await ctx.http.getJson<NicoNvapiWatchHistoryResponse>(url);
+    const res = await ctx.http.getJson<NicoNvapiWatchHistoryResponse>(url, {
+      timeoutMs: 30000,
+      retries: 1
+    });
     if (res.meta?.status && res.meta.status >= 400) {
       throw new Error(`視聴履歴取得に失敗: status=${res.meta.status} errorCode=${res.meta.errorCode}`);
     }
