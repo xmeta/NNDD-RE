@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { HistoryItem, NicoWatchHistoryItem, ResumePosition } from '@shared/types';
 import { IpcChannel } from '@shared/types';
 import { watchUrl } from '@shared/utils/nicoUrl';
+import { toUserFriendlyErrorMessage } from '@shared/utils/errorMessage';
 import { useAppStore } from '@renderer/store/useAppStore';
 import { ContextMenuPopup, MenuItem } from '@renderer/components/common/VideoCard';
 
@@ -117,7 +118,7 @@ export function HistoryView(): JSX.Element {
       );
       setNicoItems(list);
     } catch (err) {
-      window.alert(`ニコ動履歴の削除に失敗しました: ${err instanceof Error ? err.message : String(err)}`);
+      window.alert(`ニコ動履歴の削除に失敗しました: ${toUserFriendlyErrorMessage(err)}`);
     }
   };
 

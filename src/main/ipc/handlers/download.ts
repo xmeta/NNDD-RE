@@ -5,6 +5,7 @@ import type { EnqueueOptions } from '../../downloader/DownloadManager';
 import { getConfigStore } from '../../config/ConfigStore';
 import { AccountManager } from '../../nicovideo/auth/AccountManager';
 import { sendWebhookNotify } from '../../notification/WebhookNotifier';
+import { toUserFriendlyErrorMessage } from '@shared/utils/errorMessage';
 import type { IpcHandlerContext } from './context';
 
 /**
@@ -34,14 +35,17 @@ export function registerDownloadHandlers(ctx: IpcHandlerContext): void {
         });
       }
     } else if (item.status === DownloadStatusType.FAIL) {
+      const errorText = item.errorMessage
+        ? toUserFriendlyErrorMessage(item.errorMessage)
+        : '';
       trayManager?.notify(
         'ダウンロード失敗',
-        `${item.videoName || item.videoId}: ${item.errorMessage ?? ''}`
+        `${item.videoName || item.videoId}: ${errorText}`
       );
       if (getConfigStore().store.webhookNotify.notifyOnDownloadFail) {
         void sendWebhookNotify({
           title: 'ダウンロード失敗',
-          description: `${item.videoName || item.videoId}: ${item.errorMessage ?? ''}`,
+          description: `${item.videoName || item.videoId}: ${errorText}`,
           level: 'error',
           videoId: item.videoId
         });

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { LibraryScanProgress, LibraryScanResult, NNDDREVideo } from '@shared/types';
 import { IpcChannel } from '@shared/types';
 import { tagDictionaryUrl, watchUrl } from '@shared/utils/nicoUrl';
+import { toUserFriendlyErrorMessage } from '@shared/utils/errorMessage';
 import { ContextMenuPopup, MenuItem } from '../common/VideoCard';
 import { useAppStore } from '@renderer/store/useAppStore';
 import { enqueueDownload } from '../../util/enqueueDownload';
@@ -221,7 +222,7 @@ export function LibraryView(): JSX.Element {
         remapSelectedFolder(folderSrc, dest);
         reload();
       } catch (err) {
-        setMoveError(err instanceof Error ? err.message : String(err));
+        setMoveError(toUserFriendlyErrorMessage(err));
       }
       return;
     }
@@ -236,7 +237,7 @@ export function LibraryView(): JSX.Element {
       setSelectedVideoIds(new Set());
       reload();
     } catch (err) {
-      setMoveError(err instanceof Error ? err.message : String(err));
+      setMoveError(toUserFriendlyErrorMessage(err));
     } finally {
       setMoving(false);
     }
@@ -351,7 +352,7 @@ export function LibraryView(): JSX.Element {
       remapSelectedFolder(folderPath, dest);
       reload();
     } catch (err) {
-      setMoveError(err instanceof Error ? err.message : String(err));
+      setMoveError(toUserFriendlyErrorMessage(err));
     }
   };
 

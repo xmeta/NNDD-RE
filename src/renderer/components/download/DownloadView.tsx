@@ -3,6 +3,7 @@ import type { DownloadQueueItem, MyListItem } from '@shared/types';
 import { DownloadStatusType, IpcChannel, RssType } from '@shared/types';
 import { extractLiveIdFromInput } from '@shared/utils/liveId';
 import { extractVideoIdFromInput } from '@shared/utils/videoId';
+import { toUserFriendlyErrorMessage } from '@shared/utils/errorMessage';
 import { useAppStore } from '@renderer/store/useAppStore';
 import { enqueueLiveDownload } from '@renderer/util/enqueueDownload';
 import { useFreeSpace } from '@renderer/hooks/useFreeSpace';
@@ -370,7 +371,11 @@ export function DownloadView(): JSX.Element {
                       </>
                     )}
                   </td>
-                  <td className="text-xs text-nndd-subtext">{it.message}</td>
+                  <td className="text-xs text-nndd-subtext">
+                    {it.status === DownloadStatusType.FAIL && it.errorMessage
+                      ? toUserFriendlyErrorMessage(it.errorMessage)
+                      : it.message}
+                  </td>
                   <td>
                     {(isRunning(it.status) || it.status === DownloadStatusType.WAIT) && !(it.isRecording && isRunning(it.status)) && (
                       <button
